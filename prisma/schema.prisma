@@ -1,0 +1,87 @@
+// SwipEat – Prisma schema (EPIC 1: Session & Identity Management)
+// Source of truth for Room & Participant. See docs/api-contract.md for the
+// business rules each field supports (BR-xx / FR-xx refer to the Epic 1 spec).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// ACTIVE  – open for joining / lobby actions
+/// EXPIRED – 24h lifetime reached (BR-06)
+/// CLOSED  – Host left or timed out and no CONNECTED participant could take over
+enum RoomStatus {
+  ACTIVE
+  EXPIRED
+  CLOSED
+
+  @@map("room_status")
+}
+
+enum ParticipantRole {
+  HOST
+  GUEST
+
+  @@map("participant_role")
+}
+
+/// A participant row only exists while the person is a member of the room.
+/// Leaving (FR-15) or exceeding the reconnection grace period (FR-16) DELETES
+/// the row, which frees the nickname and the capacity slot (BR-02, BR-07).
+enum ConnectionStatus {
+  CONNECTED
+  GRACE_PERIOD
+
+  @@map("connection_status")
+}
+
+model Room {
+  id              String        @id @default(uuid()) @map("room_id") @db.Uuid
+  /// 6-char code, stored uppercase, A–Z 0–9 (BR-04, FR-04).
+  /// Also the share link: <FRONTEND_URL>/join/<roomCode> (BR-05)
+  roomCode        String        @unique @map("room_code") @db.VarChar(6)
+  /// Geographical reference point – required at creation, immutable (BR-03)
+  refLat          Float         @map("ref_lat")
+  refLng          Float         @map("ref_lng")
+  refLabel        String        @map("ref_label") @db.VarChar(255)
+  status          RoomStatus    @default(ACTIVE)
+  /// Capacity including the Host (BR-07)
+  maxParticipants Int           @default(10) @map("max_participants")
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// createdAt + 24h (BR-06); never extended
+  expiresAt       DateTime      @map("expires_at") @db.Timestamptz(3)
+  /// Set when status becomes CLOSED
+  closedAt        DateTime?     @map("closed_at") @db.Timestamptz(3)
+  participants    Participant[]
+
+  /// Used by the expiry job: WHERE status = 'ACTIVE' AND expires_at <= now()
+  @@index([status, expiresAt])
+  @@map("rooms")
+}
+
+model Participant {
+  id                 String           @id @default(uuid()) @map("participant_id") @db.Uuid
+  roomId             String           @map("room_id") @db.Uuid
+  room               Room             @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  /// Display nickname as entered (after trim / space-collapse), 2–20 chars (BR-02)
+  nickname           String           @db.VarChar(20)
+  /// NFC + lower-cased form used for case-insensitive uniqueness (BR-02, FR-09)
+  normalizedNickname String           @map("normalized_nickname") @db.VarChar(20)
+  role               ParticipantRole
+  connectionStatus   ConnectionStatus @default(CONNECTED) @map("connection_status")
+  /// SHA-256 (hex) of the participantToken; the raw token is never stored
+  sessionTokenHash   String           @unique @map("session_token_hash") @db.Char(64)
+  joinedAt           DateTime         @default(now()) @map("joined_at") @db.Timestamptz(3)
+  lastSeenAt         DateTime         @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  /// Set when the socket drops; cleared on reconnect (FR-16)
+  disconnectedAt     DateTime?        @map("disconnected_at") @db.Timestamptz(3)
+
+  /// Enforces nickname uniqueness at the DB layer, also under concurrent joins (NFR-04)
+  @@unique([roomId, normalizedNickname])
+  @@index([roomId, joinedAt])
+  @@map("participants")
+}
