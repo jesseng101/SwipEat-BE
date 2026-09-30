@@ -4,6 +4,7 @@ import express, { type Express } from 'express';
 import { errorHandler, notFoundHandler } from './common/error-handler.js';
 import { env } from './config/env.js';
 import { healthRouter } from './modules/health/health.routes.js';
+import { roomRouter } from './modules/room/room.routes.js';
 
 /**
  * Builds the Express app without listening, so tests (Supertest) and
@@ -19,6 +20,7 @@ export function createApp(): Express {
 
   const api = express.Router();
   api.use(healthRouter);
+  api.use(roomRouter);
   app.use('/api/v1', api);
 
   app.use(notFoundHandler);
