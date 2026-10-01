@@ -1,58 +1,9 @@
 // src/modules/lobby/lobby.service.ts
 // H2: buildLobbyState — queries the DB and returns a consistent LobbyStateDto.
 // Always called AFTER a DB mutation commits (api-contract §7.2 — full state, no deltas).
-//
-// TODO(rebase-after-PR6): After PR #6 is merged into dev, rebase this branch and:
-//   1. Remove toRoomDto() and toParticipantDto() defined below.
-//   2. Import them from the canonical location in PR #6 (e.g. src/modules/room/room.dto.ts).
-//   3. Update buildLobbyState() to use those imports instead.
-
-import { env } from '../../config/env.js';
 import { prisma } from '../../lib/prisma.js';
-import type { LobbyEventType, LobbyStateDto, ParticipantDto, RoomDto } from './lobby.types.js';
-
-// ─── DTO mappers (reuse shapes agreed with FE in api-contract §4) ─────────────
-
-export function toRoomDto(
-  room: {
-    roomCode: string;
-    refLat: number;
-    refLng: number;
-    refLabel: string;
-    status: string;
-    maxParticipants: number;
-    createdAt: Date;
-    expiresAt: Date;
-  },
-  participantCount: number,
-): RoomDto {
-  return {
-    roomCode: room.roomCode,
-    shareUrl: `${env.FRONTEND_URL}/join/${room.roomCode}`,
-    referencePoint: { lat: room.refLat, lng: room.refLng, label: room.refLabel },
-    status: room.status as RoomDto['status'],
-    maxParticipants: room.maxParticipants,
-    participantCount,
-    createdAt: room.createdAt.toISOString(),
-    expiresAt: room.expiresAt.toISOString(),
-  };
-}
-
-export function toParticipantDto(p: {
-  id: string;
-  nickname: string;
-  role: string;
-  connectionStatus: string;
-  joinedAt: Date;
-}): ParticipantDto {
-  return {
-    participantId: p.id,
-    nickname: p.nickname,
-    role: p.role as ParticipantDto['role'],
-    connectionStatus: p.connectionStatus as ParticipantDto['connectionStatus'],
-    joinedAt: p.joinedAt.toISOString(),
-  };
-}
+import { toParticipantDto, toRoomDto } from '../room/room.mapper.js';
+import type { LobbyEventType, LobbyStateDto } from './lobby.types.js';
 
 // ─── State builder (H2) ───────────────────────────────────────────────────────
 
