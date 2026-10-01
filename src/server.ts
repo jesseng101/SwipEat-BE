@@ -3,10 +3,14 @@ import { createServer } from 'node:http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { prisma } from './lib/prisma.js';
+import { initSocket } from './modules/lobby/lobby.gateway.js';
 
 const app = createApp();
-// Plain HTTP server so Socket.IO can be attached to it later (H3).
+// HTTP server shared between Express and Socket.IO (api-contract §7.1)
 const server = createServer(app);
+
+// Attach Socket.IO before listen() (H1+H2)
+initSocket(server);
 
 server.listen(env.PORT, () => {
   console.log(`SwipEat API listening on http://localhost:${env.PORT} (${env.NODE_ENV})`);
