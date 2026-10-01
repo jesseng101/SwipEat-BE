@@ -15,6 +15,7 @@ If you have several Node versions installed, switch to 24 with nvm / fnm / Volta
 npm ci
 cp .env.example .env        # PowerShell: Copy-Item .env.example .env
 npm run db:up               # Postgres 15 on :5432 + Adminer on :8080
+npm run db:migrate          # create / update the tables from prisma/schema.prisma
 npm run dev                 # API on http://localhost:4000, reloads on save
 ```
 
@@ -27,7 +28,14 @@ curl http://localhost:4000/api/v1/health
 
 Browse the database with Adminer at <http://localhost:8080>: System `PostgreSQL`, Server `postgres`, User / Password `swipeat`, Database `swipeat`.
 
-Once Prisma is set up, create or update the tables with `npx prisma migrate dev`. Never create tables by hand.
+Tables are created only through Prisma migrations: after changing `prisma/schema.prisma`, run `npm run db:migrate -- --name <change>` and commit the new folder in `prisma/migrations/`. Never create tables by hand.
+
+Tests use a separate database, `swipeat_test`. Create it once and apply the migrations to it:
+
+```bash
+docker compose exec postgres createdb -U swipeat swipeat_test
+DATABASE_URL=postgresql://swipeat:swipeat@localhost:5432/swipeat_test npm run db:deploy
+```
 
 ## Environment variables
 
@@ -42,17 +50,19 @@ The server refuses to start and lists the problem if a variable is missing or in
 
 ## Scripts
 
-| Script                              | What it does                                                     |
-| ----------------------------------- | ---------------------------------------------------------------- |
-| `npm run dev`                       | Start the API with auto-reload                                   |
-| `npm run build`                     | Compile TypeScript to `dist/`                                    |
-| `npm start`                         | Run the compiled build                                           |
-| `npm run lint`                      | ESLint                                                           |
-| `npm run format`                    | Format everything with Prettier                                  |
-| `npm run typecheck`                 | Type-check source and tests without building                     |
-| `npm test`                          | Run all tests once (Vitest + Supertest)                          |
-| `npm run test:watch`                | Tests in watch mode                                              |
-| `npm run db:up` / `npm run db:down` | Start / stop Postgres + Adminer. Data is kept in a Docker volume |
+| Script                              | What it does                                                         |
+| ----------------------------------- | -------------------------------------------------------------------- |
+| `npm run dev`                       | Start the API with auto-reload                                       |
+| `npm run build`                     | Compile TypeScript to `dist/`                                        |
+| `npm start`                         | Run the compiled build                                               |
+| `npm run lint`                      | ESLint                                                               |
+| `npm run format`                    | Format everything with Prettier                                      |
+| `npm run typecheck`                 | Type-check source and tests without building                         |
+| `npm test`                          | Run all tests once (Vitest + Supertest)                              |
+| `npm run test:watch`                | Tests in watch mode                                                  |
+| `npm run db:up` / `npm run db:down` | Start / stop Postgres + Adminer. Data is kept in a Docker volume     |
+| `npm run db:migrate`                | Create and apply a migration in development (`prisma migrate dev`)   |
+| `npm run db:deploy`                 | Apply existing migrations only (`prisma migrate deploy`, used by CI) |
 
 Before opening a PR run `npm run lint && npm run build && npm test` – CI runs the same steps (install → lint → build → test) on every PR into `dev` and `main`.
 

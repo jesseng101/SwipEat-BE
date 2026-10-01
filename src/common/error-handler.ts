@@ -1,9 +1,12 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import { ZodError } from 'zod';
+
+import { AppError, type ErrorDetail } from './errors.js';
 
 /**
- * Minimal handlers so every non-2xx response already follows the contract
- * error shape `{ error: { code, message, details? } }` and never leaks a stack
- * trace (NFR-06). B2 extends `errorHandler` with AppError and ZodError.
+ * Every non-2xx response follows the contract shape
+ * `{ error: { code, message, details? } }` and never leaks a stack trace,
+ * SQL or Prisma message (NFR-06).
  */
 
 export const notFoundHandler: RequestHandler = (_req, res) => {
@@ -13,8 +16,19 @@ export const notFoundHandler: RequestHandler = (_req, res) => {
 };
 
 /** Errors raised by express.json() (malformed JSON, body too large, …). */
-function isBodyParserError(err: unknown): boolean {
+function isBodyParserError(err: unknown): err is { type: string; status: number } {
   return typeof err === 'object' && err !== null && 'type' in err && 'status' in err;
+}
+
+/** `params.rule` from the shared validation schemas, else the Zod issue code. */
+function toDetails(error: ZodError): ErrorDetail[] {
+  return error.issues.map((issue) => {
+    const params = 'params' in issue ? (issue.params as { rule?: unknown } | undefined) : undefined;
+    return {
+      field: issue.path.join('.'),
+      rule: typeof params?.rule === 'string' ? params.rule : issue.code,
+    };
+  });
 }
 
 export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
@@ -23,9 +37,37 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
     return;
   }
 
-  if (isBodyParserError(err)) {
+  if (err instanceof AppError) {
+    res.status(err.httpStatus).json({
+      error: {
+        code: err.code,
+        message: err.message,
+        ...(err.details && { details: err.details }),
+      },
+    });
+    return;
+  }
+
+  if (err instanceof ZodError) {
     res.status(400).json({
-      error: { code: 'VALIDATION_ERROR', message: 'The request body is not valid JSON.' },
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: err.issues[0]?.message ?? 'Some fields are invalid.',
+        details: toDetails(err),
+      },
+    });
+    return;
+  }
+
+  if (isBodyParserError(err)) {
+    const tooLarge = err.type === 'entity.too.large';
+    res.status(tooLarge ? 413 : 400).json({
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: tooLarge
+          ? 'The request body is too large.'
+          : 'The request body is not valid JSON.',
+      },
     });
     return;
   }

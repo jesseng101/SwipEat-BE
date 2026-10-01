@@ -13,6 +13,23 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: swipeat
+          POSTGRES_PASSWORD: swipeat
+          POSTGRES_DB: swipeat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U swipeat -d swipeat_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Same database as vitest.config.ts uses for tests.
+      DATABASE_URL: postgresql://swipeat:swipeat@localhost:5432/swipeat_test
     steps:
       - uses: actions/checkout@v4
 
@@ -29,6 +46,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Migrate test database
+        run: npm run db:deploy
 
       - name: Test
         run: npm test
