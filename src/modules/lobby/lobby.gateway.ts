@@ -5,6 +5,7 @@
 
 import type { Server as HTTPServer } from 'node:http';
 
+import type { Socket as IOSocket } from 'socket.io';
 import { Server } from 'socket.io';
 
 import { env } from '../../config/env.js';
@@ -27,6 +28,13 @@ type AppServer = Server<
   SocketData
 >;
 
+type AppSocket = IOSocket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketData
+>;
+
 // ─── Auth middleware (H1) ─────────────────────────────────────────────────────
 
 /**
@@ -35,7 +43,7 @@ type AppServer = Server<
  * Matches api-contract §authentication (H1 findByToken).
  */
 function makeAuthMiddleware(io: AppServer) {
-  io.use(async (socket, next) => {
+  io.use(async (socket: AppSocket, next: (err?: Error) => void) => {
     try {
       const auth = socket.handshake.auth as { token?: string };
 
@@ -92,7 +100,7 @@ function makeAuthMiddleware(io: AppServer) {
 // ─── Connection handler (H2) ──────────────────────────────────────────────────
 
 function registerConnectionHandler(io: AppServer) {
-  io.on('connection', async (socket) => {
+  io.on('connection', async (socket: AppSocket) => {
     const { participantId, roomId, roomCode } = socket.data;
 
     // Join the Socket.IO room channel (api-contract §7.1 step 5)
@@ -110,7 +118,7 @@ function registerConnectionHandler(io: AppServer) {
     console.log(`[socket] Connected: room=${roomCode} participant=${participantId}`);
 
     // lobby:sync — force resync on demand (api-contract §7.3)
-    socket.on('lobby:sync', async (_payload, ack) => {
+    socket.on('lobby:sync', async (_payload: Record<string, never>, ack: (state: LobbyStateDto) => void) => {
       try {
         ack(await buildLobbyState(roomId, 'SNAPSHOT'));
       } catch (err) {
@@ -119,7 +127,7 @@ function registerConnectionHandler(io: AppServer) {
     });
 
     // disconnect — H4 (grace period + multi-tab) deferred to next PR
-    socket.on('disconnect', (reason) => {
+    socket.on('disconnect', (reason: string) => {
       console.log(`[socket] Disconnected: participant=${participantId} reason=${reason}`);
     });
   });
