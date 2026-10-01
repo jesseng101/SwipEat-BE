@@ -1,6 +1,11 @@
 // src/modules/lobby/lobby.service.ts
 // H2: buildLobbyState — queries the DB and returns a consistent LobbyStateDto.
 // Always called AFTER a DB mutation commits (api-contract §7.2 — full state, no deltas).
+//
+// TODO(rebase-after-PR6): After PR #6 is merged into dev, rebase this branch and:
+//   1. Remove toRoomDto() and toParticipantDto() defined below.
+//   2. Import them from the canonical location in PR #6 (e.g. src/modules/room/room.dto.ts).
+//   3. Update buildLobbyState() to use those imports instead.
 
 import { env } from '../../config/env.js';
 import { prisma } from '../../lib/prisma.js';
