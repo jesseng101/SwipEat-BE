@@ -88,11 +88,3 @@ export async function buildLobbyState(
     },
   };
 }
-
-// ─── Stub for H3: REST join → broadcast ──────────────────────────────────────
-// lobbyEvents.stateChanged() will be implemented in H3 (next PR).
-export const lobbyEvents = {
-  stateChanged: (_roomId: string): void => {
-    // TODO(H3): wire Socket.IO broadcast when REST join endpoint calls this.
-  },
-};

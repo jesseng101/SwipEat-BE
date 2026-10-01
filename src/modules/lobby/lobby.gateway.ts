@@ -11,8 +11,8 @@ import { Server } from 'socket.io';
 import { env } from '../../config/env.js';
 import { hashToken } from '../../lib/crypto.js';
 import { prisma } from '../../lib/prisma.js';
-import { assertRoomAvailable } from '../room/room.availability.js';
 import { invalidSession } from '../../common/errors.js';
+import { assertRoomAvailable } from '../room/room.availability.js';
 import { buildLobbyState } from './lobby.service.js';
 import type {
   ClientToServerEvents,
@@ -92,7 +92,13 @@ function makeAuthMiddleware(io: AppServer) {
       next();
     } catch (err) {
       console.error('[socket] Auth middleware error:', err);
-      next(new Error('Internal server error'));
+      // Include structured error data so the FE can read the code (non-blocking fix).
+      const message = err instanceof Error ? err.message : 'Internal server error.';
+      const socketErr = new Error(message);
+      (socketErr as NodeJS.ErrnoException & { data: unknown }).data = {
+        error: { code: 'INTERNAL_ERROR', message },
+      };
+      next(socketErr);
     }
   });
 }
@@ -100,36 +106,55 @@ function makeAuthMiddleware(io: AppServer) {
 // ─── Connection handler (H2) ──────────────────────────────────────────────────
 
 function registerConnectionHandler(io: AppServer) {
-  io.on('connection', async (socket: AppSocket) => {
+  // NOTE: the handler is NOT async — listeners are registered synchronously so
+  // they are available immediately (e.g. lobby:sync fired right on connect).
+  // The async setup (join room, build snapshot, bump lastSeenAt) runs in a
+  // self-executing async block that is explicitly caught so a failed query never
+  // becomes an unhandled rejection that crashes the Node process.
+  io.on('connection', (socket: AppSocket) => {
     const { participantId, roomId, roomCode } = socket.data;
 
-    // Join the Socket.IO room channel (api-contract §7.1 step 5)
-    await socket.join(`room:${roomId}`);
-
-    // Send SNAPSHOT only to this socket (api-contract §7.1 step 6)
-    const snapshot: LobbyStateDto = await buildLobbyState(roomId, 'SNAPSHOT');
-    socket.emit('lobby:state', snapshot);
-
-    // Bump lastSeenAt (non-fatal)
-    await prisma.participant
-      .update({ where: { id: participantId }, data: { lastSeenAt: new Date() } })
-      .catch(() => undefined);
-
-    console.log(`[socket] Connected: room=${roomCode} participant=${participantId}`);
-
-    // lobby:sync — force resync on demand (api-contract §7.3)
-    socket.on('lobby:sync', async (_payload: Record<string, never>, ack: (state: LobbyStateDto) => void) => {
-      try {
-        ack(await buildLobbyState(roomId, 'SNAPSHOT'));
-      } catch (err) {
-        console.error('[socket] lobby:sync error:', err);
-      }
-    });
+    // ── Register event listeners FIRST (synchronous) ─────────────────────────
+    // lobby:sync — force resync on demand (api-contract §7.3).
+    // Registered before the async setup so clients that emit lobby:sync
+    // immediately on connect (e.g. F7 reconnect) always get an ack.
+    socket.on(
+      'lobby:sync',
+      async (_payload: Record<string, never>, ack: (state: LobbyStateDto) => void) => {
+        try {
+          ack(await buildLobbyState(roomId, 'SNAPSHOT'));
+        } catch (err) {
+          console.error('[socket] lobby:sync error:', err);
+        }
+      },
+    );
 
     // disconnect — H4 (grace period + multi-tab) deferred to next PR
     socket.on('disconnect', (reason: string) => {
       console.log(`[socket] Disconnected: participant=${participantId} reason=${reason}`);
     });
+
+    // ── Async setup: join room channel, send initial SNAPSHOT, bump lastSeenAt ─
+    void (async () => {
+      try {
+        // Join the Socket.IO room channel (api-contract §7.1 step 5)
+        await socket.join(`room:${roomId}`);
+
+        // Send SNAPSHOT only to this socket (api-contract §7.1 step 6)
+        const snapshot: LobbyStateDto = await buildLobbyState(roomId, 'SNAPSHOT');
+        socket.emit('lobby:state', snapshot);
+
+        // Bump lastSeenAt (non-fatal if it fails)
+        await prisma.participant
+          .update({ where: { id: participantId }, data: { lastSeenAt: new Date() } })
+          .catch(() => undefined);
+
+        console.log(`[socket] Connected: room=${roomCode} participant=${participantId}`);
+      } catch (err) {
+        console.error('[socket] Connection setup error:', err);
+        socket.disconnect(true);
+      }
+    })();
   });
 }
 
