@@ -19,8 +19,17 @@ export interface LobbyEvent {
   nickname?: string;
 }
 
+import { getIo } from './lobby.gateway.js';
+import { buildLobbyState } from './lobby.service.js';
+
 export const lobbyEvents = {
-  async stateChanged(_roomId: string, _event: LobbyEvent): Promise<void> {
-    // Filled in by H3.
+  async stateChanged(roomId: string, event: LobbyEvent): Promise<void> {
+    try {
+      const io = getIo();
+      const state = await buildLobbyState(roomId, event.type);
+      io.to(`room:${roomId}`).emit('lobby:state', state);
+    } catch (err) {
+      console.error(`[socket] Failed to broadcast state for room ${roomId}:`, err);
+    }
   },
 };

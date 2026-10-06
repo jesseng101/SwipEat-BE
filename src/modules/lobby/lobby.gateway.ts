@@ -21,12 +21,21 @@ import type {
   SocketData,
 } from './lobby.types.js';
 
-type AppServer = Server<
+export type AppServer = Server<
   ClientToServerEvents,
   ServerToClientEvents,
   Record<string, never>,
   SocketData
 >;
+
+let ioInstance: AppServer | null = null;
+
+export function getIo(): AppServer {
+  if (!ioInstance) {
+    throw new Error('Socket.IO server is not initialized');
+  }
+  return ioInstance;
+}
 
 type AppSocket = IOSocket<
   ClientToServerEvents,
@@ -93,7 +102,7 @@ function makeAuthMiddleware(io: AppServer) {
     } catch (err) {
       console.error('[socket] Auth middleware error:', err);
       // Include structured error data so the FE can read the code (non-blocking fix).
-      const message = err instanceof Error ? err.message : 'Internal server error.';
+      const message = 'Something went wrong. Please try again.';
       const socketErr = new Error(message);
       (socketErr as NodeJS.ErrnoException & { data: unknown }).data = {
         error: { code: 'INTERNAL_ERROR', message },
@@ -168,6 +177,8 @@ export function initSocket(httpServer: HTTPServer): AppServer {
   const io: AppServer = new Server(httpServer, {
     cors: { origin: env.FRONTEND_URL },
   });
+
+  ioInstance = io;
 
   makeAuthMiddleware(io);
   registerConnectionHandler(io);
