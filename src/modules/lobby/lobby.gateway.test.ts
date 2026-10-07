@@ -372,7 +372,7 @@ describe('H7 – runExpiryJob', () => {
     const { createServer } = await import('node:http');
     const { initSocket, runExpiryJob } = await import('./lobby.gateway.js');
     const { expireRooms, deleteOldRooms } = await import('./lobby.service.js');
-    
+
     // Initialize ioInstance with a real test server so runExpiryJob can use it
     const httpServer = createServer();
     const io = initSocket(httpServer);
@@ -380,7 +380,7 @@ describe('H7 – runExpiryJob', () => {
     const mockEmit = vi.fn();
     const mockTo = vi.fn().mockReturnValue({ emit: mockEmit });
     vi.spyOn(io, 'to').mockImplementation(mockTo as never);
-    
+
     vi.mocked(expireRooms).mockResolvedValue([{ id: 'room-uuid-1', roomCode: 'ABC123' } as never]);
     vi.mocked(deleteOldRooms).mockResolvedValue(0);
 
@@ -394,7 +394,7 @@ describe('H7 – runExpiryJob', () => {
     // Verify broadcast
     expect(mockTo).toHaveBeenCalledWith('room:room-uuid-1');
     expect(mockEmit).toHaveBeenCalledWith('room:expired', { roomCode: 'ABC123' });
-    
+
     // Verify it tries to cleanup
     expect(expireRooms).toHaveBeenCalled();
   });

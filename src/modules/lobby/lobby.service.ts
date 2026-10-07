@@ -175,7 +175,7 @@ export async function leaveRoom(
   // Atomic: lock room, promote new host + delete old host
   await prisma.$transaction(async (tx) => {
     // Lock the room
-    await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${me.roomId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${me.roomId}::uuid FOR UPDATE`;
 
     // Check if new host is still connected
     const currentNewHost = await tx.participant.findUnique({ where: { id: newHostParticipantId } });
@@ -239,7 +239,10 @@ export async function onHostTimeout(participantId: string): Promise<HostTimeoutR
   const roomId = host.roomId;
 
   const result = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${roomId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${roomId}::uuid FOR UPDATE`;
+
+    const currentHost = await tx.participant.findUnique({ where: { id: participantId } });
+    if (!currentHost || currentHost.connectionStatus !== 'GRACE_PERIOD') return null;
 
     const successors = await tx.participant.findMany({
       where: { roomId, connectionStatus: 'CONNECTED' },

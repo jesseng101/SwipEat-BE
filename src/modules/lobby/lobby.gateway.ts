@@ -229,7 +229,10 @@ function registerConnectionHandler(io: AppServer) {
         const result = await markDisconnected(participantId);
         if (!result) return; // Already left (via REST) — no grace period needed
 
-        if (registry.socketsOf(participantId).length > 0) return; // Race condition: instant reconnect
+        if (registry.socketsOf(participantId).length > 0) {
+          await markConnected(participantId);
+          return;
+        }
 
         await lobbyEvents.stateChanged(result.roomId, {
           type: 'PARTICIPANT_DISCONNECTED',
@@ -237,7 +240,17 @@ function registerConnectionHandler(io: AppServer) {
           nickname: result.nickname,
         });
 
-        if (registry.socketsOf(participantId).length > 0) return; // Race condition: instant reconnect
+        if (registry.socketsOf(participantId).length > 0) {
+          const res2 = await markConnected(participantId);
+          if (res2) {
+            await lobbyEvents.stateChanged(res2.roomId, {
+              type: 'PARTICIPANT_RECONNECTED',
+              participantId,
+              nickname: res2.nickname,
+            });
+          }
+          return;
+        }
 
         const gracePeriodMs = env.GRACE_PERIOD_SECONDS * 1000;
 
@@ -248,7 +261,17 @@ function registerConnectionHandler(io: AppServer) {
         });
         if (!participant) return; // Already gone
 
-        if (registry.socketsOf(participantId).length > 0) return; // Race condition: instant reconnect
+        if (registry.socketsOf(participantId).length > 0) {
+          const res3 = await markConnected(participantId);
+          if (res3) {
+            await lobbyEvents.stateChanged(res3.roomId, {
+              type: 'PARTICIPANT_RECONNECTED',
+              participantId,
+              nickname: res3.nickname,
+            });
+          }
+          return;
+        }
 
         const isHost = participant.role === 'HOST';
 
@@ -323,8 +346,7 @@ export async function runExpiryJob(): Promise<void> {
       const participantIds = participants.map((p) => p.id);
       graceTimers.cancelAll(participantIds);
 
-      const io = ioInstance ?? getIo();
-      io.to(`room:${room.id}`).emit('room:expired', { roomCode: room.roomCode });
+      ioInstance?.to(`room:${room.id}`).emit('room:expired', { roomCode: room.roomCode });
       endSockets(participantIds);
     }
 
