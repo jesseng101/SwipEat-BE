@@ -13,6 +13,7 @@ vi.mock('../../lib/prisma.js', () => ({
     participant: {
       findUnique: vi.fn(),
       update: vi.fn(),
+      findMany: vi.fn(),
     },
     room: {
       findUniqueOrThrow: vi.fn(),
@@ -37,6 +38,15 @@ vi.mock('./lobby.gateway.js', async (importOriginal) => {
   return {
     ...actual,
     getIo: vi.fn(),
+  };
+});
+
+vi.mock('./lobby.service.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./lobby.service.js')>();
+  return {
+    ...actual,
+    expireRooms: vi.fn(),
+    deleteOldRooms: vi.fn(),
   };
 });
 
@@ -358,20 +368,17 @@ describe('H7 – runExpiryJob', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('broadcasts room:expired and disconnects sockets when a room expires', async () => {
+    const { createServer } = await import('node:http');
+    const { initSocket, runExpiryJob } = await import('./lobby.gateway.js');
+    const { expireRooms, deleteOldRooms } = await import('./lobby.service.js');
+    
+    // Initialize ioInstance with a real test server so runExpiryJob can use it
+    const httpServer = createServer();
+    const io = initSocket(httpServer);
+
     const mockEmit = vi.fn();
     const mockTo = vi.fn().mockReturnValue({ emit: mockEmit });
-    
-    const mockDisconnect = vi.fn();
-    const mockSocket = { disconnect: mockDisconnect, data: {} };
-    const mockGet = vi.fn().mockReturnValue(mockSocket);
-
-    vi.mocked(getIo).mockReturnValue({
-      to: mockTo,
-      sockets: { sockets: { get: mockGet } },
-    } as never);
-
-    const { runExpiryJob } = await import('./lobby.gateway.js');
-    const { expireRooms, deleteOldRooms } = await import('./lobby.service.js');
+    vi.spyOn(io, 'to').mockImplementation(mockTo as never);
     
     vi.mocked(expireRooms).mockResolvedValue([{ id: 'room-uuid-1', roomCode: 'ABC123' } as never]);
     vi.mocked(deleteOldRooms).mockResolvedValue(0);
@@ -387,8 +394,7 @@ describe('H7 – runExpiryJob', () => {
     expect(mockTo).toHaveBeenCalledWith('room:room-uuid-1');
     expect(mockEmit).toHaveBeenCalledWith('room:expired', { roomCode: 'ABC123' });
     
-    // Verify it tries to disconnect sockets
-    // endSockets loops through registry (which is empty in this unit test since it's hard to mock inner module state, but we verified the emit happens first).
+    // Verify it tries to cleanup
     expect(expireRooms).toHaveBeenCalled();
   });
 });

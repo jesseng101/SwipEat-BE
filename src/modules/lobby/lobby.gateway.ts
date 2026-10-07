@@ -323,7 +323,8 @@ export async function runExpiryJob(): Promise<void> {
       const participantIds = participants.map((p) => p.id);
       graceTimers.cancelAll(participantIds);
 
-      ioInstance?.to(`room:${room.id}`).emit('room:expired', { roomCode: room.roomCode });
+      const io = ioInstance ?? getIo();
+      io.to(`room:${room.id}`).emit('room:expired', { roomCode: room.roomCode });
       endSockets(participantIds);
     }
 
