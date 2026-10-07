@@ -5,6 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type * as LobbyServiceModule from './lobby.service.js';
 
 // ─── Mock dependencies ────────────────────────────────────────────────────────
 
@@ -42,7 +43,7 @@ vi.mock('./lobby.gateway.js', async (importOriginal) => {
 });
 
 vi.mock('./lobby.service.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./lobby.service.js')>();
+  const actual = await importOriginal<typeof LobbyServiceModule>();
   return {
     ...actual,
     expireRooms: vi.fn(),
