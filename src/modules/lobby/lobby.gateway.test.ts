@@ -256,7 +256,6 @@ describe('H1 – assertRoomAvailable', () => {
     );
   });
 });
-
 // ─── H2: buildLobbyState — sorting ───────────────────────────────────────────
 
 describe('H2 – buildLobbyState participant sorting', () => {
@@ -327,12 +326,10 @@ describe('H2 – buildLobbyState participant sorting', () => {
 // Full broadcast test lives in lobby.events.test.ts (separate file avoids
 // the circular mock issue: this file mocks lobby.gateway.js which it also imports).
 // Here we verify only the safety guarantee: a broadcast failure must never throw.
-
 describe('H3 – lobbyEvents.stateChanged safety', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('does not throw when getIo is not ready (non-fatal broadcast failure)', async () => {
-    // getIo is mocked to throw (default behaviour when ioInstance is null)
+  it('does not throw when getIo fails (broadcast failure is non-fatal)', async () => {
     vi.mocked(getIo).mockImplementation(() => {
       throw new Error('io not ready');
     });

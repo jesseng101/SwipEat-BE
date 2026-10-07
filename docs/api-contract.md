@@ -2,7 +2,7 @@
 
 |              |                                                                                                                  |
 | ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.2 – 1 Oct 2026                                                                                                |
+| **Version**  | v0.2.1 – 7 Oct 2026                                                                                              |
 | **Owner**    | Nguyễn Anh Thy (Tech Lead)                                                                                       |
 | **Scope**    | EPIC 1 – Room creation, Guest onboarding, Lobby & real-time sync                                                 |
 | **Based on** | Epic 1 Requirement Specification (BR-01…BR-12, FR-01…FR-16), BA decisions of 29 Sep 2026, `prisma/schema.prisma` |
@@ -182,7 +182,7 @@ interface LobbyStateDto {
 
 ## 5. Errors
 
-Every non-2xx REST response and every Socket.IO `connect_error` (`err.data`) uses:
+Every non-2xx REST response, every Socket.IO `connect_error` (`err.data`) and a failed `lobby:sync` ack (§7.3) use:
 
 ```json
 {
@@ -362,9 +362,19 @@ Planned on top of this:
 
 ### 7.3 Client → server events
 
-| Event        | Payload | Ack                    | Purpose                                                | Status                                                                                         |
-| ------------ | ------- | ---------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `lobby:sync` | `{}`    | `(state: LobbyStateDto | { error: { code: string, message: string } }) => void` | Force a resync (after reconnect, or when the tab was hidden). Safe to send right on `connect`. | 🚧 H3 |
+| Event        | Payload | Ack                                             | Purpose                                                                                        | Status |
+| ------------ | ------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------ |
+| `lobby:sync` | `{}`    | `(res: LobbyStateDto \\| ErrorResponse) => void` | Force a resync (after reconnect, or when the tab was hidden). Safe to send right on `connect`. | 🚧 H3  |
+
+```ts
+/** Same shape as every REST error (§5). */
+interface ErrorResponse {
+  error: { code: string; message: string };
+}
+```
+
+- Success → the ack receives `LobbyStateDto` with `lastEvent.type = "SNAPSHOT"`.
+- Unexpected server failure → the ack receives `{ error: { code: "INTERNAL_ERROR", message: "Something went wrong. Please try again." } }`. **FE:** check `"error" in res` before replacing the store; on error keep the current state and retry later (or fall back to §6.4).
 
 Leaving goes through REST (§6.5), not the socket, so there is one code path.
 
@@ -448,3 +458,4 @@ REST calls and the handshake check `expiresAt` themselves, so correctness never 
 | ------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 0.1     | 2026-09-29 | Initial draft (Tech Lead)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 0.2     | 2026-10-01 | Aligned with the BA decisions of 29 Sep and the code on `dev`: grace period 60 s; room code A–Z0–9; share link `/join/<code>` (no share token, single preview endpoint `GET /rooms/:roomCode`); `CLOSED` status + `ROOM_CLOSED`; `NEW_HOST_REQUIRED`, `INVALID_NEW_HOST`, `NOT_FOUND`, `413` for large bodies; `details[].rule` ids; Host transfer rules; several tabs = one participant (`session:ended` replaces `session:replaced`); `room:closed`; expiry job every minute + 7-day cleanup; health endpoint; `newHostParticipantId` in `lastEvent`; implementation status marks. |
+| 0.2.1   | 2026-10-07 | `lobby:sync` ack: on an unexpected failure it receives the §5 error shape (`INTERNAL_ERROR`) instead of a `LobbyStateDto` (§5, §7.3).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
