@@ -173,7 +173,7 @@ interface LobbyStateDto {
     type: LobbyEventType;
     participantId?: string; // who the event is about
     nickname?: string;
-    newHostParticipantId?: string; // only for HOST_CHANGED [⏳ H5/H6]
+    newHostParticipantId?: string; // only for HOST_CHANGED [✅ H5/H6]
   };
 }
 ```
@@ -297,7 +297,7 @@ Behaviour (FR-10, NFR-04):
 - After commit, the lobby is notified with `PARTICIPANT_JOINED` (§7.2). A failed broadcast never turns the join into an error.
 - **FE:** if a valid session for this room is already stored, skip this call and go straight to the Lobby (no duplicate participant from the same browser).
 
-### 6.4 Lobby state – `GET /api/v1/rooms/:roomCode/lobby` 🔒 ⏳ [H1 + H2]
+### 6.4 Lobby state – `GET /api/v1/rooms/:roomCode/lobby` 🔒 ✅ [H1 + H2]
 
 Header `Authorization: Bearer <participantToken>`.
 
@@ -307,7 +307,7 @@ Errors (in check order): `INVALID_SESSION`, `NOT_A_PARTICIPANT`, `ROOM_CLOSED`, 
 
 Used on page load / refresh before the socket connects, by `/join/:roomCode` to detect an existing session, and as a fallback.
 
-### 6.5 Leave room – `DELETE /api/v1/rooms/:roomCode/participants/me` 🔒 ⏳ [H5]
+### 6.5 Leave room – `DELETE /api/v1/rooms/:roomCode/participants/me` 🔒 ✅ [H5]
 
 Optional request body (only when a Host leaves while others are connected):
 
@@ -353,10 +353,10 @@ Planned on top of this:
 | Event           | Payload              | Sent to                         | When / FE behaviour                                                                                                                                         | Status   |
 | --------------- | -------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | `lobby:state`   | `LobbyStateDto`      | connecting socket               | `SNAPSHOT` right after connecting                                                                                                                           | 🚧 H3    |
-| `lobby:state`   | `LobbyStateDto`      | whole room                      | Every membership change: join, leave, disconnect, reconnect, timeout, host change. FE replaces its store with the payload                                   | ⏳ H3–H6 |
-| `session:ended` | `{ reason: "LEFT" }` | every socket of one participant | That participant left (maybe from another tab). FE clears the session and goes Home                                                                         | ⏳ H4/H5 |
-| `room:closed`   | `{ roomCode }`       | whole room                      | Room closed. FE shows "This room has been closed" with a Back to Home button                                                                                | ⏳ H5/H7 |
-| `room:expired`  | `{ roomCode }`       | whole room                      | Expiry job marked the room `EXPIRED`. FE shows "This room has expired. Please create a new room to continue." with Back to Home – **no automatic redirect** | ⏳ H7    |
+| `lobby:state`   | `LobbyStateDto`      | whole room                      | Every membership change: join, leave, disconnect, reconnect, timeout, host change. FE replaces its store with the payload                                   | ✅ H3–H6 |
+| `session:ended` | `{ reason: "LEFT" }` | every socket of one participant | That participant left (maybe from another tab). FE clears the session and goes Home                                                                         | ✅ H4/H5 |
+| `room:closed`   | `{ roomCode }`       | whole room                      | Room closed. FE shows "This room has been closed" with a Back to Home button                                                                                | ✅ H5/H7 |
+| `room:expired`  | `{ roomCode }`       | whole room                      | Expiry job marked the room `EXPIRED`. FE shows "This room has expired. Please create a new room to continue." with Back to Home – **no automatic redirect** | ✅ H7    |
 
 **Design choice:** every change broadcasts the **full** `LobbyStateDto` (≤ 10 people) instead of deltas. BE builds it from the database after the change is committed, through one builder (`buildLobbyState`); FE simply replaces its store. `lastEvent` is only for toasts ("Bảo joined", "An is now the host").
 
@@ -378,7 +378,7 @@ interface ErrorResponse {
 
 Leaving goes through REST (§6.5), not the socket, so there is one code path.
 
-### 7.4 Disconnect and grace period ⏳ [H4 + H6] (BR-11, FR-16)
+### 7.4 Disconnect and grace period ✅ [H4 + H6] (BR-11, FR-16)
 
 ```
 socket disconnect ─► participant still has another open socket? ─yes─► nothing
@@ -400,7 +400,7 @@ socket disconnect ─► participant still has another open socket? ─yes─►
 - Timers live in memory (single backend instance). On start-up, participants whose `disconnectedAt` is older than 60 s are processed as timed out; the rest get a timer for the remaining time.
 - Participants in grace period **still count** towards capacity and **keep** their nickname.
 
-### 7.5 Host timeout ⏳ [H6]
+### 7.5 Host timeout ✅ [H6]
 
 When the Host's grace period ends, in one transaction:
 
@@ -409,11 +409,11 @@ When the Host's grace period ends, in one transaction:
 
 If the old Host comes back later their token is gone; they can rejoin as a new Guest.
 
-### 7.6 Close room ⏳ [H7]
+### 7.6 Close room ✅ [H7]
 
 `status = CLOSED`, `closedAt = now`, delete all participants, cancel their grace timers, emit `room:closed` to `room:<roomId>`, disconnect every socket of the room. Anyone coming back gets `ROOM_CLOSED`.
 
-### 7.7 Expiry job ⏳ [H7] (BR-06)
+### 7.7 Expiry job ✅ [H7] (BR-06)
 
 Every minute:
 

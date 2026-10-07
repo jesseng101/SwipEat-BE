@@ -2,9 +2,7 @@
 // Shared types for the lobby module — mirrors api-contract.md §4.
 // RoomDto and ParticipantDto are re-exported from room.mapper.ts to avoid drift.
 // LobbyEventType is re-exported from lobby.events.ts.
-
 import type { Participant } from '@prisma/client';
-
 import type { ParticipantDto, RoomDto } from '../room/room.mapper.js';
 import type { LobbyEventType } from './lobby.events.js';
 
@@ -19,6 +17,8 @@ export interface LobbyStateDto {
     type: LobbyEventType;
     participantId?: string;
     nickname?: string;
+    /** Only for HOST_CHANGED events (§7.5) */
+    newHostParticipantId?: string;
   };
 }
 
@@ -26,11 +26,16 @@ export interface LobbyStateDto {
 
 export interface ServerToClientEvents {
   'lobby:state': (state: LobbyStateDto) => void;
+  'session:ended': (payload: { reason: 'LEFT' }) => void;
+  'room:closed': (payload: { roomCode: string }) => void;
   'room:expired': (payload: { roomCode: string }) => void;
 }
 
 export interface ClientToServerEvents {
-  'lobby:sync': (payload: Record<string, never>, ack: (state: LobbyStateDto) => void) => void;
+  'lobby:sync': (
+    payload: Record<string, never>,
+    ack: (state: LobbyStateDto | { error: { code: string; message: string } }) => void,
+  ) => void;
 }
 
 export interface SocketData {
@@ -38,4 +43,5 @@ export interface SocketData {
   roomId: string;
   roomCode: string;
   connectionStatus: Participant['connectionStatus'];
+  endedByServer?: boolean;
 }
