@@ -310,7 +310,7 @@ function registerConnectionHandler(io: AppServer) {
 
 let expiryIntervalHandle: NodeJS.Timeout | null = null;
 
-async function runExpiryJob(): Promise<void> {
+export async function runExpiryJob(): Promise<void> {
   try {
     const expired = await expireRooms();
     for (const room of expired) {
