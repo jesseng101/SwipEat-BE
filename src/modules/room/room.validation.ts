@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import {
+  NICKNAME_FORBIDDEN_PATTERN,
   NICKNAME_MAX_LENGTH,
   NICKNAME_MIN_LENGTH,
   NICKNAME_PATTERN,
@@ -55,7 +56,7 @@ export const nicknameSchema = z
       });
       return;
     }
-    if (!NICKNAME_PATTERN.test(nickname)) {
+    if (!NICKNAME_PATTERN.test(nickname) || NICKNAME_FORBIDDEN_PATTERN.test(nickname)) {
       ctx.addIssue({
         code: 'custom',
         message: 'Nickname may only contain letters, numbers and single spaces.',
