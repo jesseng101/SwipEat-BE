@@ -1,8 +1,10 @@
 /**
  * Hook the room service calls after a membership change is committed.
- * Stub for now: H3 (realtime lobby) fills it in to broadcast `lobby:state`
- * to `room:<roomId>`. Keep the signature stable.
+ * H3 (realtime lobby): broadcasts `lobby:state` to `room:<roomId>`.
  */
+
+import { getIo } from './lobby.gateway.js';
+import { buildLobbyState } from './lobby.service.js';
 
 export type LobbyEventType =
   | 'SNAPSHOT'
@@ -20,7 +22,13 @@ export interface LobbyEvent {
 }
 
 export const lobbyEvents = {
-  async stateChanged(_roomId: string, _event: LobbyEvent): Promise<void> {
-    // Filled in by H3.
+  async stateChanged(roomId: string, event: LobbyEvent): Promise<void> {
+    try {
+      const io = getIo();
+      const state = await buildLobbyState(roomId, event.type, event.participantId, event.nickname);
+      io.to(`room:${roomId}`).emit('lobby:state', state);
+    } catch (err) {
+      console.error(`[socket] Failed to broadcast state for room ${roomId}:`, err);
+    }
   },
 };
