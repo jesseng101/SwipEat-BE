@@ -19,6 +19,8 @@ export interface LobbyEvent {
   type: LobbyEventType;
   participantId?: string;
   nickname?: string;
+  /** Only for HOST_CHANGED events (§7.5) */
+  newHostParticipantId?: string;
 }
 
 export const lobbyEvents = {
@@ -30,6 +32,7 @@ export const lobbyEvents = {
         event.type,
         event.participantId,
         event.nickname,
+        event.newHostParticipantId,
       );
       io.to(`room:${roomId}`).emit('lobby:state', state);
     } catch (err) {

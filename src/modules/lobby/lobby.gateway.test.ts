@@ -324,40 +324,15 @@ describe('H2 – buildLobbyState participant sorting', () => {
 });
 
 // ─── H3: lobbyEvents.stateChanged ────────────────────────────────────────────
+// Full broadcast test lives in lobby.events.test.ts (separate file avoids
+// the circular mock issue: this file mocks lobby.gateway.js which it also imports).
+// Here we verify only the safety guarantee: a broadcast failure must never throw.
 
-describe('H3 – lobbyEvents.stateChanged', () => {
+describe('H3 – lobbyEvents.stateChanged safety', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('broadcasts lobby:state with participantId and nickname in lastEvent', async () => {
-    const mockEmit = vi.fn();
-    const mockTo = vi.fn().mockReturnValue({ emit: mockEmit });
-    vi.mocked(getIo).mockReturnValue({ to: mockTo } as never);
-
-    vi.mocked(prisma.room.findUniqueOrThrow).mockResolvedValue({
-      ...ROOM_BASE,
-      participants: [HOST_PARTICIPANT, GUEST_PARTICIPANT],
-    } as never);
-
-    await lobbyEvents.stateChanged('room-uuid-1', {
-      type: 'PARTICIPANT_JOINED',
-      participantId: 'p-guest',
-      nickname: 'Bảo',
-    });
-
-    expect(mockTo).toHaveBeenCalledWith('room:room-uuid-1');
-    expect(mockEmit).toHaveBeenCalledWith(
-      'lobby:state',
-      expect.objectContaining({
-        lastEvent: {
-          type: 'PARTICIPANT_JOINED',
-          participantId: 'p-guest',
-          nickname: 'Bảo',
-        },
-      }),
-    );
-  });
-
-  it('does not throw when getIo fails (broadcast failure is non-fatal)', async () => {
+  it('does not throw when getIo is not ready (non-fatal broadcast failure)', async () => {
+    // getIo is mocked to throw (default behaviour when ioInstance is null)
     vi.mocked(getIo).mockImplementation(() => {
       throw new Error('io not ready');
     });
@@ -366,4 +341,18 @@ describe('H3 – lobbyEvents.stateChanged', () => {
       lobbyEvents.stateChanged('room-uuid-1', { type: 'SNAPSHOT' }),
     ).resolves.toBeUndefined();
   });
+
+  it('does not throw when buildLobbyState fails inside stateChanged', async () => {
+    vi.mocked(getIo).mockReturnValue({ to: () => ({ emit: vi.fn() }) } as never);
+    vi.mocked(prisma.room.findUniqueOrThrow).mockRejectedValue(new Error('DB error'));
+
+    await expect(
+      lobbyEvents.stateChanged('room-uuid-1', {
+        type: 'PARTICIPANT_JOINED',
+        participantId: 'p-guest',
+        nickname: 'Bảo',
+      }),
+    ).resolves.toBeUndefined();
+  });
 });
+

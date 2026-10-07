@@ -17,6 +17,8 @@ export interface LobbyStateDto {
     type: LobbyEventType;
     participantId?: string;
     nickname?: string;
+    /** Only for HOST_CHANGED events (§7.5) */
+    newHostParticipantId?: string;
   };
 }
 
@@ -24,6 +26,8 @@ export interface LobbyStateDto {
 
 export interface ServerToClientEvents {
   'lobby:state': (state: LobbyStateDto) => void;
+  'session:ended': (payload: { reason: 'LEFT' }) => void;
+  'room:closed': (payload: { roomCode: string }) => void;
   'room:expired': (payload: { roomCode: string }) => void;
 }
 

@@ -1,7 +1,14 @@
 // src/modules/lobby/lobby.service.ts
 // H2: buildLobbyState — queries the DB and returns a consistent LobbyStateDto.
+// H5/H6/H7: leaveRoom, onGuestTimeout, onHostTimeout, closeRoom helpers.
 // Always called AFTER a DB mutation commits (api-contract §7.2 — full state, no deltas).
+
+import { type Room } from '@prisma/client';
+
+import { invalidNewHost, newHostRequired, notAParticipant } from '../../common/errors.js';
+import { hashToken } from '../../lib/crypto.js';
 import { prisma } from '../../lib/prisma.js';
+import { assertRoomAvailable } from '../room/room.availability.js';
 import { toParticipantDto, toRoomDto } from '../room/room.mapper.js';
 import type { LobbyEventType, LobbyStateDto } from './lobby.types.js';
 
@@ -9,13 +16,14 @@ import type { LobbyEventType, LobbyStateDto } from './lobby.types.js';
 
 /**
  * Builds a complete LobbyStateDto from the database.
- * Export for use by the gateway and REST lobby endpoint (H3).
+ * Export for use by the gateway and REST lobby endpoint (§6.4).
  */
 export async function buildLobbyState(
   roomId: string,
   eventType: LobbyEventType,
   changedParticipantId?: string,
   changedNickname?: string,
+  newHostParticipantId?: string,
 ): Promise<LobbyStateDto> {
   const room = await prisma.room.findUniqueOrThrow({
     where: { id: roomId },
@@ -36,6 +44,319 @@ export async function buildLobbyState(
       type: eventType,
       participantId: changedParticipantId,
       nickname: changedNickname,
+      newHostParticipantId,
     },
   };
+}
+
+// ─── Lobby state REST endpoint (§6.4) ─────────────────────────────────────────
+
+export interface GetLobbyResult {
+  state: LobbyStateDto;
+  roomId: string;
+}
+
+/**
+ * §6.4 GET /rooms/:roomCode/lobby — returns a SNAPSHOT for the authenticated participant.
+ * Errors in check order: INVALID_SESSION → NOT_A_PARTICIPANT → ROOM_CLOSED → ROOM_EXPIRED.
+ */
+export async function getLobbyState(
+  roomCode: string,
+  participantToken: string,
+): Promise<GetLobbyResult> {
+  const tokenHash = hashToken(participantToken);
+  const participant = await prisma.participant.findUnique({
+    where: { sessionTokenHash: tokenHash },
+    include: { room: true },
+  });
+
+  // INVALID_SESSION if the token is unknown
+  if (!participant) {
+    const { invalidSession } = await import('../../common/errors.js');
+    throw invalidSession();
+  }
+
+  // NOT_A_PARTICIPANT if the token belongs to a different room
+  if (participant.room.roomCode !== roomCode) {
+    throw notAParticipant();
+  }
+
+  // ROOM_CLOSED / ROOM_EXPIRED (uses assertRoomAvailable, same order as §5)
+  assertRoomAvailable(participant.room);
+
+  const state = await buildLobbyState(participant.roomId, 'SNAPSHOT');
+  return { state, roomId: participant.roomId };
+}
+
+// ─── Leave room (§6.5, H5) ────────────────────────────────────────────────────
+
+export interface LeaveResult {
+  eventType: LobbyEventType;
+  participantId: string;
+  nickname: string;
+  roomId: string;
+  /** Only set when the event is HOST_CHANGED */
+  newHostParticipantId?: string;
+  /** true when the room was closed (no broadcast needed, room:closed is sent instead) */
+  roomClosed: boolean;
+}
+
+/**
+ * §6.5 DELETE /rooms/:roomCode/participants/me
+ *
+ * - Guest leaves → deletes row → PARTICIPANT_LEFT
+ * - Host leaves while others are CONNECTED → must pass newHostParticipantId → HOST_CHANGED
+ * - Host leaves with nobody else CONNECTED → closes the room → roomClosed = true
+ */
+export async function leaveRoom(
+  roomCode: string,
+  participantToken: string,
+  newHostParticipantId?: string,
+): Promise<LeaveResult> {
+  const tokenHash = hashToken(participantToken);
+  const me = await prisma.participant.findUnique({
+    where: { sessionTokenHash: tokenHash },
+    include: { room: true },
+  });
+
+  if (!me) {
+    const { invalidSession } = await import('../../common/errors.js');
+    throw invalidSession();
+  }
+  if (me.room.roomCode !== roomCode) throw notAParticipant();
+
+  // Room availability: a CLOSED/EXPIRED room means the participant is effectively gone.
+  // We allow the leave to succeed with INVALID_SESSION semantics per §6.5 footnote.
+  // (assertRoomAvailable would return ROOM_CLOSED/ROOM_EXPIRED which the FE treats the same)
+  assertRoomAvailable(me.room);
+
+  const isHost = me.role === 'HOST';
+
+  if (!isHost) {
+    // ── Guest leaves ──────────────────────────────────────────────────────────
+    await prisma.participant.delete({ where: { id: me.id } });
+    return {
+      eventType: 'PARTICIPANT_LEFT',
+      participantId: me.id,
+      nickname: me.nickname,
+      roomId: me.roomId,
+      roomClosed: false,
+    };
+  }
+
+  // ── Host leaves ───────────────────────────────────────────────────────────
+  const others = await prisma.participant.findMany({
+    where: { roomId: me.roomId, id: { not: me.id } },
+  });
+
+  const connectedOthers = others.filter((p) => p.connectionStatus === 'CONNECTED');
+
+  if (connectedOthers.length === 0) {
+    // Nobody connected → close the room
+    return {
+      eventType: 'HOST_CHANGED', // not used — caller checks roomClosed
+      participantId: me.id,
+      nickname: me.nickname,
+      roomId: me.roomId,
+      roomClosed: true,
+    };
+  }
+
+  // Others are connected → must choose a new host
+  if (!newHostParticipantId) throw newHostRequired();
+
+  const newHost = connectedOthers.find((p) => p.id === newHostParticipantId);
+  if (!newHost) throw invalidNewHost();
+
+  // Atomic: promote new host + delete old host
+  await prisma.$transaction([
+    prisma.participant.update({ where: { id: newHostParticipantId }, data: { role: 'HOST' } }),
+    prisma.participant.delete({ where: { id: me.id } }),
+  ]);
+
+  return {
+    eventType: 'HOST_CHANGED',
+    participantId: me.id,
+    nickname: me.nickname,
+    roomId: me.roomId,
+    newHostParticipantId,
+    roomClosed: false,
+  };
+}
+
+// ─── Guest timeout (H6) ───────────────────────────────────────────────────────
+
+/**
+ * Called when a GUEST's grace period expires.
+ * Deletes the participant row and broadcasts PARTICIPANT_TIMED_OUT.
+ * Returns false if the participant no longer exists (already left or reconnected).
+ */
+export async function onGuestTimeout(
+  participantId: string,
+): Promise<{ roomId: string; nickname: string } | null> {
+  const participant = await prisma.participant.findUnique({
+    where: { id: participantId, connectionStatus: 'GRACE_PERIOD' },
+  });
+  if (!participant) return null;
+
+  await prisma.participant.delete({ where: { id: participantId } });
+  return { roomId: participant.roomId, nickname: participant.nickname };
+}
+
+// ─── Host timeout (§7.5, H6) ─────────────────────────────────────────────────
+
+export interface HostTimeoutResult {
+  roomId: string;
+  oldHostNickname: string;
+  newHostId?: string;
+  roomClosed: boolean;
+}
+
+/**
+ * Called when the HOST's grace period expires (§7.5).
+ * - Earliest-joined CONNECTED participant → becomes HOST (HOST_CHANGED)
+ * - Nobody CONNECTED → close the room
+ */
+export async function onHostTimeout(participantId: string): Promise<HostTimeoutResult | null> {
+  const host = await prisma.participant.findUnique({
+    where: { id: participantId, connectionStatus: 'GRACE_PERIOD' },
+  });
+  if (!host) return null;
+
+  const roomId = host.roomId;
+
+  const successors = await prisma.participant.findMany({
+    where: { roomId, connectionStatus: 'CONNECTED' },
+    orderBy: { joinedAt: 'asc' },
+    take: 1,
+  });
+
+  if (successors.length === 0) {
+    return { roomId, oldHostNickname: host.nickname, roomClosed: true };
+  }
+
+  const newHost = successors[0]!;
+
+  await prisma.$transaction([
+    prisma.participant.update({ where: { id: newHost.id }, data: { role: 'HOST' } }),
+    prisma.participant.delete({ where: { id: participantId } }),
+  ]);
+
+  return { roomId, oldHostNickname: host.nickname, newHostId: newHost.id, roomClosed: false };
+}
+
+// ─── Close room (§7.6, H7) ───────────────────────────────────────────────────
+
+/**
+ * Closes the room: sets status = CLOSED, closedAt = now, deletes all participants.
+ * Returns participant ids to cancel their grace timers, and the roomCode for the event.
+ * The caller must emit room:closed and disconnect all sockets.
+ */
+export async function closeRoom(
+  roomId: string,
+): Promise<{ roomCode: string; participantIds: string[] }> {
+  const participants = await prisma.participant.findMany({
+    where: { roomId },
+    select: { id: true },
+  });
+
+  await prisma.$transaction([
+    prisma.room.update({
+      where: { id: roomId },
+      data: { status: 'CLOSED', closedAt: new Date() },
+    }),
+    prisma.participant.deleteMany({ where: { roomId } }),
+  ]);
+
+  const room = await prisma.room.findUniqueOrThrow({
+    where: { id: roomId },
+    select: { roomCode: true },
+  });
+
+  return {
+    roomCode: room.roomCode,
+    participantIds: participants.map((p) => p.id),
+  };
+}
+
+// ─── Expiry job helpers (§7.7, H7) ───────────────────────────────────────────
+
+export interface ExpiredRoom {
+  id: string;
+  roomCode: string;
+}
+
+/**
+ * Marks all ACTIVE rooms past their expiresAt as EXPIRED.
+ * Returns the rooms that were updated, so the caller can emit room:expired
+ * and disconnect their sockets.
+ */
+export async function expireRooms(): Promise<ExpiredRoom[]> {
+  // Raw query returns room_id + room_code for affected rows
+  type RawRow = { room_id: string; room_code: string };
+  const rows = await prisma.$queryRaw<RawRow[]>`
+    UPDATE rooms
+    SET    status = 'EXPIRED'
+    WHERE  status = 'ACTIVE' AND expires_at <= now()
+    RETURNING room_id, room_code
+  `;
+  return rows.map((r) => ({ id: r.room_id, roomCode: r.room_code }));
+}
+
+/**
+ * Deletes rooms that have been EXPIRED or CLOSED for more than ENDED_ROOM_RETENTION_DAYS days.
+ * Participants cascade-delete via the FK (NFR-05).
+ */
+export async function deleteOldRooms(): Promise<number> {
+  const { ENDED_ROOM_RETENTION_DAYS } = await import('../../config/constants.js');
+  const cutoff = new Date(Date.now() - ENDED_ROOM_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const result = await prisma.room.deleteMany({
+    where: {
+      status: { in: ['EXPIRED', 'CLOSED'] },
+      // Use expiresAt as proxy for "ended at" (closedAt may be null for old data)
+      expiresAt: { lt: cutoff },
+    },
+  });
+  return result.count;
+}
+
+// ─── Disconnect helper (H4) ───────────────────────────────────────────────────
+
+/**
+ * Marks a participant as GRACE_PERIOD and sets disconnectedAt.
+ * Returns null if the participant no longer exists (already left).
+ */
+export async function markDisconnected(
+  participantId: string,
+): Promise<{ roomId: string; nickname: string; role: Room['status'] } | null> {
+  try {
+    const updated = await prisma.participant.update({
+      where: { id: participantId },
+      data: { connectionStatus: 'GRACE_PERIOD', disconnectedAt: new Date() },
+      select: { roomId: true, nickname: true, room: { select: { status: true } } },
+    });
+    return { roomId: updated.roomId, nickname: updated.nickname, role: updated.room.status };
+  } catch {
+    // P2025: participant not found (already deleted by Leave or a previous timeout)
+    return null;
+  }
+}
+
+/**
+ * Marks a participant as CONNECTED and clears disconnectedAt (reconnect within grace period).
+ * Returns null if the participant no longer exists.
+ */
+export async function markConnected(
+  participantId: string,
+): Promise<{ roomId: string; nickname: string } | null> {
+  try {
+    const updated = await prisma.participant.update({
+      where: { id: participantId },
+      data: { connectionStatus: 'CONNECTED', disconnectedAt: null, lastSeenAt: new Date() },
+      select: { roomId: true, nickname: true },
+    });
+    return updated;
+  } catch {
+    return null;
+  }
 }

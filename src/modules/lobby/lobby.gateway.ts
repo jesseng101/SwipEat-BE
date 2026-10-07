@@ -1,7 +1,9 @@
 // src/modules/lobby/lobby.gateway.ts
 // H1: Socket.IO auth middleware — token → SHA-256 hash → sessionTokenHash lookup.
 // H2: connection handler — SNAPSHOT on connect, lobby:sync event.
-// H4/H6/H7 (multi-tab, host promotion, expiry job) are deferred to the next PR.
+// H4: multi-tab support via ConnectionRegistry; disconnect → grace period.
+// H6: reconnect → cancel timer, PARTICIPANT_RECONNECTED; Host timeout → §7.5.
+// H7: expiry job (§7.7) and close-room helper (§7.6).
 
 import type { Server as HTTPServer } from 'node:http';
 
@@ -12,8 +14,21 @@ import { env } from '../../config/env.js';
 import { hashToken } from '../../lib/crypto.js';
 import { prisma } from '../../lib/prisma.js';
 import { invalidSession } from '../../common/errors.js';
+import { ENDED_ROOM_RETENTION_DAYS } from '../../config/constants.js';
 import { assertRoomAvailable } from '../room/room.availability.js';
-import { buildLobbyState } from './lobby.service.js';
+import { ConnectionRegistry } from './connection-registry.js';
+import { GraceTimerManager } from './grace-timer.js';
+import { lobbyEvents } from './lobby.events.js';
+import {
+  buildLobbyState,
+  closeRoom,
+  deleteOldRooms,
+  expireRooms,
+  markConnected,
+  markDisconnected,
+  onGuestTimeout,
+  onHostTimeout,
+} from './lobby.service.js';
 import type {
   ClientToServerEvents,
   LobbyStateDto,
@@ -44,6 +59,11 @@ type AppSocket = IOSocket<
   SocketData
 >;
 
+// ─── Shared singletons (H4, H6) ───────────────────────────────────────────────
+
+export const registry = new ConnectionRegistry();
+export const graceTimers = new GraceTimerManager();
+
 // ─── Auth middleware helper ───────────────────────────────────────────────────
 
 /**
@@ -65,7 +85,7 @@ export function toSocketError(code: string, message: string): Error {
  * Client must connect with: io(URL, { auth: { token: participantToken } })
  * Matches api-contract §authentication (H1 findByToken).
  *
- * Exported so it can be unit-tested independently (#3).
+ * Exported so it can be unit-tested independently.
  */
 export async function authenticate(
   socket: AppSocket,
@@ -107,7 +127,6 @@ export async function authenticate(
     next();
   } catch (err) {
     console.error('[socket] Auth middleware error:', err);
-    // Include structured error data so the FE can read the code (non-blocking fix).
     // Use a fixed, user-safe message so internal details don't leak (NFR-06).
     next(toSocketError('INTERNAL_ERROR', 'Something went wrong. Please try again.'));
   }
@@ -119,36 +138,69 @@ function makeAuthMiddleware(io: AppServer) {
   });
 }
 
-// ─── Connection handler (H2) ──────────────────────────────────────────────────
+// ─── Helpers: close & expire (H7) ────────────────────────────────────────────
+
+/**
+ * Closes a room: updates DB, cancels grace timers, emits room:closed,
+ * disconnects all sockets. Called by Leave (§6.5) and Host timeout (§7.5).
+ */
+export async function handleCloseRoom(roomId: string): Promise<void> {
+  try {
+    const { roomCode, participantIds } = await closeRoom(roomId);
+    graceTimers.cancelAll(participantIds);
+    for (const pid of participantIds) {
+      const socketIds = registry.removeParticipant(pid);
+      for (const sid of socketIds) {
+        ioInstance?.sockets.sockets.get(sid)?.disconnect(true);
+      }
+    }
+    ioInstance?.to(`room:${roomId}`).emit('room:closed', { roomCode });
+    console.log(`[socket] Room ${roomCode} closed`);
+  } catch (err) {
+    console.error(`[socket] handleCloseRoom failed for room ${roomId}:`, err);
+  }
+}
+
+// ─── Connection handler (H2 + H4 + H6) ──────────────────────────────────────
 
 function registerConnectionHandler(io: AppServer) {
-  // NOTE: the handler is NOT async — listeners are registered synchronously so
-  // they are available immediately (e.g. lobby:sync fired right on connect).\
-  // The async setup (join room, build snapshot, bump lastSeenAt) runs in a
-  // self-executing async block that is explicitly caught so a failed query never
-  // becomes an unhandled rejection that crashes the Node process.
   io.on('connection', (socket: AppSocket) => {
     const { participantId, roomId, roomCode } = socket.data;
 
+    // ── Register this socket (H4 multi-tab) ──────────────────────────────────
+    registry.add(participantId, socket.id);
+
+    // ── H6: If participant was in GRACE_PERIOD → reconnect ────────────────────
+    if (socket.data.connectionStatus === 'GRACE_PERIOD') {
+      const wasInGrace = graceTimers.cancel(participantId);
+      if (wasInGrace) {
+        void (async () => {
+          const result = await markConnected(participantId);
+          if (result) {
+            await lobbyEvents.stateChanged(result.roomId, {
+              type: 'PARTICIPANT_RECONNECTED',
+              participantId,
+              nickname: result.nickname,
+            });
+          }
+        })();
+      }
+    }
+
     // ── Register event listeners FIRST (synchronous) ─────────────────────────
     // lobby:sync — force resync on demand (api-contract §7.3).
-    // Registered before the async setup so clients that emit lobby:sync
-    // immediately on connect (e.g. F7 reconnect) always get an ack.
     socket.on(
       'lobby:sync',
       (
         _payload: Record<string, never>,
         ack: ((state: LobbyStateDto) => void) | undefined,
       ) => {
-        // Guard: client may emit without a callback (e.g. fire-and-forget).
         if (typeof ack !== 'function') return;
 
         void buildLobbyState(roomId, 'SNAPSHOT')
           .then((state) => ack(state))
           .catch((err) => {
             console.error('[socket] lobby:sync error:', err);
-            // Ack with a structured error so the client isn't left hanging.
-            // Cast needed because the typed ack only accepts LobbyStateDto.
             (ack as (v: unknown) => void)({
               error: { code: 'INTERNAL_ERROR', message: 'Something went wrong. Please try again.' },
             });
@@ -156,22 +208,77 @@ function registerConnectionHandler(io: AppServer) {
       },
     );
 
-    // disconnect — H4 (grace period + multi-tab) deferred to next PR
+    // ── Disconnect handler (H4 + H6) ─────────────────────────────────────────
     socket.on('disconnect', (reason: string) => {
-      console.log(`[socket] Disconnected: participant=${participantId} reason=${reason}`);
+      const remainingSockets = registry.remove(participantId, socket.id);
+      console.log(
+        `[socket] Disconnected: participant=${participantId} reason=${reason} remaining=${remainingSockets}`,
+      );
+
+      // Multi-tab (H4): if other tabs are still open, nothing changes
+      if (remainingSockets > 0) return;
+
+      // Last socket gone → start grace period (H6)
+      void (async () => {
+        const result = await markDisconnected(participantId);
+        if (!result) return; // Already left (via REST) — no grace period needed
+
+        await lobbyEvents.stateChanged(result.roomId, {
+          type: 'PARTICIPANT_DISCONNECTED',
+          participantId,
+          nickname: result.nickname,
+        });
+
+        const gracePeriodMs = env.GRACE_PERIOD_SECONDS * 1000;
+
+        // Determine grace timer handler based on role
+        const participant = await prisma.participant.findUnique({
+          where: { id: participantId },
+          select: { role: true },
+        });
+        if (!participant) return; // Already gone
+
+        const isHost = participant.role === 'HOST';
+
+        graceTimers.start(participantId, gracePeriodMs, async () => {
+          if (isHost) {
+            // §7.5 Host timeout
+            const timeoutResult = await onHostTimeout(participantId);
+            if (!timeoutResult) return;
+
+            if (timeoutResult.roomClosed) {
+              await handleCloseRoom(timeoutResult.roomId);
+            } else {
+              await lobbyEvents.stateChanged(timeoutResult.roomId, {
+                type: 'HOST_CHANGED',
+                participantId,
+                nickname: timeoutResult.oldHostNickname,
+                newHostParticipantId: timeoutResult.newHostId,
+              });
+            }
+          } else {
+            // Guest timeout
+            const timeoutResult = await onGuestTimeout(participantId);
+            if (!timeoutResult) return;
+
+            await lobbyEvents.stateChanged(timeoutResult.roomId, {
+              type: 'PARTICIPANT_TIMED_OUT',
+              participantId,
+              nickname: timeoutResult.nickname,
+            });
+          }
+        });
+      })();
     });
 
     // ── Async setup: join room channel, send initial SNAPSHOT, bump lastSeenAt ─
     void (async () => {
       try {
-        // Join the Socket.IO room channel (api-contract §7.1 step 5)
         await socket.join(`room:${roomId}`);
 
-        // Send SNAPSHOT only to this socket (api-contract §7.1 step 6)
         const snapshot: LobbyStateDto = await buildLobbyState(roomId, 'SNAPSHOT');
         socket.emit('lobby:state', snapshot);
 
-        // Bump lastSeenAt (non-fatal if it fails)
         await prisma.participant
           .update({ where: { id: participantId }, data: { lastSeenAt: new Date() } })
           .catch(() => undefined);
@@ -185,11 +292,117 @@ function registerConnectionHandler(io: AppServer) {
   });
 }
 
+// ─── Expiry job (§7.7, H7) ───────────────────────────────────────────────────
+
+let expiryIntervalHandle: NodeJS.Timeout | null = null;
+
+async function runExpiryJob(): Promise<void> {
+  try {
+    const expired = await expireRooms();
+    for (const room of expired) {
+      console.log(`[expiry] Room ${room.roomCode} expired`);
+      // Cancel grace timers for all participants in this room
+      const participants = await prisma.participant.findMany({
+        where: { roomId: room.id },
+        select: { id: true },
+      });
+      const participantIds = participants.map((p) => p.id);
+      graceTimers.cancelAll(participantIds);
+
+      // Disconnect all sockets
+      for (const pid of participantIds) {
+        const socketIds = registry.removeParticipant(pid);
+        for (const sid of socketIds) {
+          ioInstance?.sockets.sockets.get(sid)?.disconnect(true);
+        }
+      }
+
+      ioInstance?.to(`room:${room.id}`).emit('room:expired', { roomCode: room.roomCode });
+    }
+
+    // Cleanup old EXPIRED/CLOSED rooms (NFR-05)
+    const deleted = await deleteOldRooms();
+    if (deleted > 0) {
+      console.log(`[expiry] Deleted ${deleted} old rooms (>${ENDED_ROOM_RETENTION_DAYS} days)`);
+    }
+  } catch (err) {
+    console.error('[expiry] Job failed:', err);
+  }
+}
+
+function startExpiryJob(): void {
+  // Parse EXPIRY_JOB_CRON ('* * * * *' = every minute) → 60 000 ms interval.
+  // For simplicity we use setInterval(60s) which matches the cron spec.
+  // A full cron library can replace this if the schedule ever changes.
+  const MS = 60_000;
+  expiryIntervalHandle = setInterval(() => {
+    void runExpiryJob();
+  }, MS);
+  // Unref so the timer doesn't keep the process alive during graceful shutdown.
+  expiryIntervalHandle.unref();
+  console.log('[expiry] Job scheduled every 60 s');
+}
+
+// ─── Bootstrap (H4 + H6): restore grace timers after restart ─────────────────
+
+/**
+ * On startup, participants whose disconnectedAt is older than GRACE_PERIOD_SECONDS
+ * are timed out immediately; the rest get a timer for the remaining time.
+ * (api-contract §7.4: "On start-up, participants whose disconnectedAt is older than
+ *  60 s are processed as timed out; the rest get a timer for the remaining time.")
+ */
+async function bootstrapGraceTimers(): Promise<void> {
+  const gracePeriodMs = env.GRACE_PERIOD_SECONDS * 1000;
+  const disconnected = await prisma.participant.findMany({
+    where: { connectionStatus: 'GRACE_PERIOD' },
+    select: { id: true, role: true, disconnectedAt: true },
+  });
+
+  for (const participant of disconnected) {
+    const elapsed = participant.disconnectedAt
+      ? Date.now() - participant.disconnectedAt.getTime()
+      : gracePeriodMs;
+
+    const remaining = Math.max(0, gracePeriodMs - elapsed);
+    const isHost = participant.role === 'HOST';
+
+    graceTimers.start(participant.id, remaining, async () => {
+      if (isHost) {
+        const result = await onHostTimeout(participant.id);
+        if (!result) return;
+        if (result.roomClosed) {
+          await handleCloseRoom(result.roomId);
+        } else {
+          await lobbyEvents.stateChanged(result.roomId, {
+            type: 'HOST_CHANGED',
+            participantId: participant.id,
+            nickname: result.oldHostNickname,
+            newHostParticipantId: result.newHostId,
+          });
+        }
+      } else {
+        const result = await onGuestTimeout(participant.id);
+        if (!result) return;
+        await lobbyEvents.stateChanged(result.roomId, {
+          type: 'PARTICIPANT_TIMED_OUT',
+          participantId: participant.id,
+          nickname: result.nickname,
+        });
+      }
+    });
+  }
+
+  if (disconnected.length > 0) {
+    console.log(`[bootstrap] Restored ${disconnected.length} grace timer(s)`);
+  }
+}
+
 // ─── Entry point ─────────────────────────────────────────────────────────────
 
 /**
- * Attaches a Socket.IO server to the HTTP server and registers H1+H2 handlers.
- * H4 (grace period), H6 (host promotion), H7 (expiry job) will be added in the next PR.
+ * Attaches a Socket.IO server to the HTTP server and registers all handlers.
+ * H1 (auth), H2 (snapshot), H4 (multi-tab), H6 (reconnect + grace),
+ * H7 (expiry job + close room).
  */
 export function initSocket(httpServer: HTTPServer): AppServer {
   const io: AppServer = new Server(httpServer, {
@@ -201,5 +414,19 @@ export function initSocket(httpServer: HTTPServer): AppServer {
   makeAuthMiddleware(io);
   registerConnectionHandler(io);
 
+  // Bootstrap grace timers from DB (survive restarts)
+  void bootstrapGraceTimers();
+
+  // Start expiry job (§7.7)
+  startExpiryJob();
+
   return io;
+}
+
+/** Exported for graceful shutdown (server.ts) */
+export function stopExpiryJob(): void {
+  if (expiryIntervalHandle) {
+    clearInterval(expiryIntervalHandle);
+    expiryIntervalHandle = null;
+  }
 }
