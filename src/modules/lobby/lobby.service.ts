@@ -3,11 +3,17 @@
 // H5/H6/H7: leaveRoom, onGuestTimeout, onHostTimeout, closeRoom helpers.
 // Always called AFTER a DB mutation commits (api-contract §7.2 — full state, no deltas).
 
-import { type Room } from '@prisma/client';
+import { type ParticipantRole } from '@prisma/client';
 
-import { invalidNewHost, newHostRequired, notAParticipant } from '../../common/errors.js';
+import {
+  invalidNewHost,
+  newHostRequired,
+  notAParticipant,
+  invalidSession,
+} from '../../common/errors.js';
 import { hashToken } from '../../lib/crypto.js';
 import { prisma } from '../../lib/prisma.js';
+import { ENDED_ROOM_RETENTION_DAYS } from '../../config/constants.js';
 import { assertRoomAvailable } from '../room/room.availability.js';
 import { toParticipantDto, toRoomDto } from '../room/room.mapper.js';
 import type { LobbyEventType, LobbyStateDto } from './lobby.types.js';
@@ -72,7 +78,6 @@ export async function getLobbyState(
 
   // INVALID_SESSION if the token is unknown
   if (!participant) {
-    const { invalidSession } = await import('../../common/errors.js');
     throw invalidSession();
   }
 
@@ -120,7 +125,6 @@ export async function leaveRoom(
   });
 
   if (!me) {
-    const { invalidSession } = await import('../../common/errors.js');
     throw invalidSession();
   }
   if (me.room.roomCode !== roomCode) throw notAParticipant();
@@ -168,11 +172,20 @@ export async function leaveRoom(
   const newHost = connectedOthers.find((p) => p.id === newHostParticipantId);
   if (!newHost) throw invalidNewHost();
 
-  // Atomic: promote new host + delete old host
-  await prisma.$transaction([
-    prisma.participant.update({ where: { id: newHostParticipantId }, data: { role: 'HOST' } }),
-    prisma.participant.delete({ where: { id: me.id } }),
-  ]);
+  // Atomic: lock room, promote new host + delete old host
+  await prisma.$transaction(async (tx) => {
+    // Lock the room
+    await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${me.roomId}::uuid FOR UPDATE`;
+
+    // Check if new host is still connected
+    const currentNewHost = await tx.participant.findUnique({ where: { id: newHostParticipantId } });
+    if (!currentNewHost || currentNewHost.connectionStatus !== 'CONNECTED') {
+      throw invalidNewHost();
+    }
+
+    await tx.participant.update({ where: { id: newHostParticipantId }, data: { role: 'HOST' } });
+    await tx.participant.delete({ where: { id: me.id } });
+  });
 
   return {
     eventType: 'HOST_CHANGED',
@@ -225,24 +238,28 @@ export async function onHostTimeout(participantId: string): Promise<HostTimeoutR
 
   const roomId = host.roomId;
 
-  const successors = await prisma.participant.findMany({
-    where: { roomId, connectionStatus: 'CONNECTED' },
-    orderBy: { joinedAt: 'asc' },
-    take: 1,
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM rooms WHERE id = ${roomId}::uuid FOR UPDATE`;
+
+    const successors = await tx.participant.findMany({
+      where: { roomId, connectionStatus: 'CONNECTED' },
+      orderBy: { joinedAt: 'asc' },
+      take: 1,
+    });
+
+    if (successors.length === 0) {
+      return { roomId, oldHostNickname: host.nickname, roomClosed: true };
+    }
+
+    const newHost = successors[0]!;
+
+    await tx.participant.update({ where: { id: newHost.id }, data: { role: 'HOST' } });
+    await tx.participant.delete({ where: { id: participantId } });
+
+    return { roomId, oldHostNickname: host.nickname, newHostId: newHost.id, roomClosed: false };
   });
 
-  if (successors.length === 0) {
-    return { roomId, oldHostNickname: host.nickname, roomClosed: true };
-  }
-
-  const newHost = successors[0]!;
-
-  await prisma.$transaction([
-    prisma.participant.update({ where: { id: newHost.id }, data: { role: 'HOST' } }),
-    prisma.participant.delete({ where: { id: participantId } }),
-  ]);
-
-  return { roomId, oldHostNickname: host.nickname, newHostId: newHost.id, roomClosed: false };
+  return result;
 }
 
 // ─── Close room (§7.6, H7) ───────────────────────────────────────────────────
@@ -308,13 +325,11 @@ export async function expireRooms(): Promise<ExpiredRoom[]> {
  * Participants cascade-delete via the FK (NFR-05).
  */
 export async function deleteOldRooms(): Promise<number> {
-  const { ENDED_ROOM_RETENTION_DAYS } = await import('../../config/constants.js');
   const cutoff = new Date(Date.now() - ENDED_ROOM_RETENTION_DAYS * 24 * 60 * 60 * 1000);
   const result = await prisma.room.deleteMany({
     where: {
       status: { in: ['EXPIRED', 'CLOSED'] },
-      // Use expiresAt as proxy for "ended at" (closedAt may be null for old data)
-      expiresAt: { lt: cutoff },
+      OR: [{ expiresAt: { lt: cutoff } }, { closedAt: { lt: cutoff } }],
     },
   });
   return result.count;
@@ -328,17 +343,26 @@ export async function deleteOldRooms(): Promise<number> {
  */
 export async function markDisconnected(
   participantId: string,
-): Promise<{ roomId: string; nickname: string; role: Room['status'] } | null> {
+): Promise<{ roomId: string; nickname: string; role: ParticipantRole } | null> {
   try {
+    const participant = await prisma.participant.findUnique({
+      where: { id: participantId },
+      include: { room: { select: { status: true } } },
+    });
+
+    if (!participant || participant.room.status !== 'ACTIVE') {
+      return null;
+    }
+
     const updated = await prisma.participant.update({
       where: { id: participantId },
       data: { connectionStatus: 'GRACE_PERIOD', disconnectedAt: new Date() },
-      select: { roomId: true, nickname: true, room: { select: { status: true } } },
+      select: { roomId: true, nickname: true, role: true },
     });
-    return { roomId: updated.roomId, nickname: updated.nickname, role: updated.room.status };
-  } catch {
-    // P2025: participant not found (already deleted by Leave or a previous timeout)
-    return null;
+    return { roomId: updated.roomId, nickname: updated.nickname, role: updated.role };
+  } catch (err: unknown) {
+    if ((err as { code?: string })?.code === 'P2025') return null;
+    throw err;
   }
 }
 
@@ -356,7 +380,8 @@ export async function markConnected(
       select: { roomId: true, nickname: true },
     });
     return updated;
-  } catch {
-    return null;
+  } catch (err: unknown) {
+    if ((err as { code?: string })?.code === 'P2025') return null;
+    throw err;
   }
 }

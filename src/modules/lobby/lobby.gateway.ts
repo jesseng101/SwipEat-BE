@@ -87,10 +87,7 @@ export function toSocketError(code: string, message: string): Error {
  *
  * Exported so it can be unit-tested independently.
  */
-export async function authenticate(
-  socket: AppSocket,
-  next: (err?: Error) => void,
-): Promise<void> {
+export async function authenticate(socket: AppSocket, next: (err?: Error) => void): Promise<void> {
   try {
     const auth = socket.handshake.auth as { token?: unknown };
 
@@ -140,6 +137,18 @@ function makeAuthMiddleware(io: AppServer) {
 
 // ─── Helpers: close & expire (H7) ────────────────────────────────────────────
 
+export function endSockets(participantIds: string[], notify?: (s: AppSocket) => void) {
+  for (const pid of participantIds) {
+    for (const sid of registry.removeParticipant(pid)) {
+      const s = ioInstance?.sockets.sockets.get(sid);
+      if (!s) continue;
+      s.data.endedByServer = true;
+      notify?.(s);
+      s.disconnect(true);
+    }
+  }
+}
+
 /**
  * Closes a room: updates DB, cancels grace timers, emits room:closed,
  * disconnects all sockets. Called by Leave (§6.5) and Host timeout (§7.5).
@@ -148,13 +157,8 @@ export async function handleCloseRoom(roomId: string): Promise<void> {
   try {
     const { roomCode, participantIds } = await closeRoom(roomId);
     graceTimers.cancelAll(participantIds);
-    for (const pid of participantIds) {
-      const socketIds = registry.removeParticipant(pid);
-      for (const sid of socketIds) {
-        ioInstance?.sockets.sockets.get(sid)?.disconnect(true);
-      }
-    }
     ioInstance?.to(`room:${roomId}`).emit('room:closed', { roomCode });
+    endSockets(participantIds);
     console.log(`[socket] Room ${roomCode} closed`);
   } catch (err) {
     console.error(`[socket] handleCloseRoom failed for room ${roomId}:`, err);
@@ -172,19 +176,17 @@ function registerConnectionHandler(io: AppServer) {
 
     // ── H6: If participant was in GRACE_PERIOD → reconnect ────────────────────
     if (socket.data.connectionStatus === 'GRACE_PERIOD') {
-      const wasInGrace = graceTimers.cancel(participantId);
-      if (wasInGrace) {
-        void (async () => {
-          const result = await markConnected(participantId);
-          if (result) {
-            await lobbyEvents.stateChanged(result.roomId, {
-              type: 'PARTICIPANT_RECONNECTED',
-              participantId,
-              nickname: result.nickname,
-            });
-          }
-        })();
-      }
+      graceTimers.cancel(participantId);
+      void (async () => {
+        const result = await markConnected(participantId);
+        if (result) {
+          await lobbyEvents.stateChanged(result.roomId, {
+            type: 'PARTICIPANT_RECONNECTED',
+            participantId,
+            nickname: result.nickname,
+          });
+        }
+      })();
     }
 
     // ── Register event listeners FIRST (synchronous) ─────────────────────────
@@ -193,7 +195,9 @@ function registerConnectionHandler(io: AppServer) {
       'lobby:sync',
       (
         _payload: Record<string, never>,
-        ack: ((state: LobbyStateDto) => void) | undefined,
+        ack:
+          | ((state: LobbyStateDto | { error: { code: string; message: string } }) => void)
+          | undefined,
       ) => {
         if (typeof ack !== 'function') return;
 
@@ -210,6 +214,8 @@ function registerConnectionHandler(io: AppServer) {
 
     // ── Disconnect handler (H4 + H6) ─────────────────────────────────────────
     socket.on('disconnect', (reason: string) => {
+      if (socket.data.endedByServer) return; // closed by the server: no grace period
+
       const remainingSockets = registry.remove(participantId, socket.id);
       console.log(
         `[socket] Disconnected: participant=${participantId} reason=${reason} remaining=${remainingSockets}`,
@@ -223,11 +229,15 @@ function registerConnectionHandler(io: AppServer) {
         const result = await markDisconnected(participantId);
         if (!result) return; // Already left (via REST) — no grace period needed
 
+        if (registry.socketsOf(participantId).length > 0) return; // Race condition: instant reconnect
+
         await lobbyEvents.stateChanged(result.roomId, {
           type: 'PARTICIPANT_DISCONNECTED',
           participantId,
           nickname: result.nickname,
         });
+
+        if (registry.socketsOf(participantId).length > 0) return; // Race condition: instant reconnect
 
         const gracePeriodMs = env.GRACE_PERIOD_SECONDS * 1000;
 
@@ -238,9 +248,13 @@ function registerConnectionHandler(io: AppServer) {
         });
         if (!participant) return; // Already gone
 
+        if (registry.socketsOf(participantId).length > 0) return; // Race condition: instant reconnect
+
         const isHost = participant.role === 'HOST';
 
         graceTimers.start(participantId, gracePeriodMs, async () => {
+          if (registry.socketsOf(participantId).length > 0) return; // Reconnected before timer fires
+
           if (isHost) {
             // §7.5 Host timeout
             const timeoutResult = await onHostTimeout(participantId);
@@ -309,15 +323,8 @@ async function runExpiryJob(): Promise<void> {
       const participantIds = participants.map((p) => p.id);
       graceTimers.cancelAll(participantIds);
 
-      // Disconnect all sockets
-      for (const pid of participantIds) {
-        const socketIds = registry.removeParticipant(pid);
-        for (const sid of socketIds) {
-          ioInstance?.sockets.sockets.get(sid)?.disconnect(true);
-        }
-      }
-
       ioInstance?.to(`room:${room.id}`).emit('room:expired', { roomCode: room.roomCode });
+      endSockets(participantIds);
     }
 
     // Cleanup old EXPIRED/CLOSED rooms (NFR-05)
@@ -415,7 +422,9 @@ export function initSocket(httpServer: HTTPServer): AppServer {
   registerConnectionHandler(io);
 
   // Bootstrap grace timers from DB (survive restarts)
-  void bootstrapGraceTimers();
+  void bootstrapGraceTimers().catch((err) => {
+    console.error('[bootstrap] Failed to restore grace timers:', err);
+  });
 
   // Start expiry job (§7.7)
   startExpiryJob();

@@ -107,8 +107,6 @@ describe('H3 – lobbyEvents.stateChanged broadcast', () => {
     vi.mocked(getIo).mockImplementation(() => {
       throw new Error('not initialized');
     });
-    await expect(
-      lobbyEvents.stateChanged('room-1', { type: 'SNAPSHOT' }),
-    ).resolves.toBeUndefined();
+    await expect(lobbyEvents.stateChanged('room-1', { type: 'SNAPSHOT' })).resolves.toBeUndefined();
   });
 });

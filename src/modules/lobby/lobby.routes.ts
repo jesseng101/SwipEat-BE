@@ -3,11 +3,10 @@
 // §6.5 DELETE /rooms/:roomCode/participants/me – leave room (H5)
 
 import { Router } from 'express';
-import { z } from 'zod';
 
-import { invalidRoomCode } from '../../common/errors.js';
-import { roomCodeSchema } from '../room/room.validation.js';
-import { handleCloseRoom, getIo, registry } from './lobby.gateway.js';
+import { invalidRoomCode, invalidSession } from '../../common/errors.js';
+import { roomCodeSchema, leaveRoomBodySchema } from '../room/room.validation.js';
+import { handleCloseRoom, endSockets } from './lobby.gateway.js';
 import { lobbyEvents } from './lobby.events.js';
 import { getLobbyState, leaveRoom } from './lobby.service.js';
 
@@ -34,7 +33,6 @@ lobbyRouter.get('/rooms/:roomCode/lobby', async (req, res) => {
   const token = extractBearerToken(req.headers.authorization);
 
   if (!token) {
-    const { invalidSession } = await import('../../common/errors.js');
     throw invalidSession();
   }
 
@@ -44,37 +42,24 @@ lobbyRouter.get('/rooms/:roomCode/lobby', async (req, res) => {
 
 // ─── §6.5 Leave room ─────────────────────────────────────────────────────────
 
-const leaveBodySchema = z
-  .object({
-    newHostParticipantId: z.string().uuid().optional(),
-  })
-  .optional();
-
 lobbyRouter.delete('/rooms/:roomCode/participants/me', async (req, res) => {
   const roomCode = parseRoomCode(req.params.roomCode);
   const token = extractBearerToken(req.headers.authorization);
 
   if (!token) {
-    const { invalidSession } = await import('../../common/errors.js');
     throw invalidSession();
   }
 
   // Optional body: only needed when Host passes newHostParticipantId
-  const body = leaveBodySchema.parse(req.body ?? {});
+  const body = leaveRoomBodySchema.parse(req.body ?? {});
   const newHostParticipantId = body?.newHostParticipantId;
 
   const result = await leaveRoom(roomCode, token, newHostParticipantId);
 
   // Disconnect all sockets of the leaver and emit session:ended
-  const io = getIo();
-  const leaverSocketIds = registry.removeParticipant(result.participantId);
-  for (const sid of leaverSocketIds) {
-    const socket = io.sockets.sockets.get(sid);
-    if (socket) {
-      socket.emit('session:ended', { reason: 'LEFT' });
-      socket.disconnect(true);
-    }
-  }
+  endSockets([result.participantId], (socket) => {
+    socket.emit('session:ended', { reason: 'LEFT' });
+  });
 
   if (result.roomClosed) {
     // Host left with nobody connected → close the room

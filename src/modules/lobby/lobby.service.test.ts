@@ -25,7 +25,10 @@ vi.mock('../../lib/prisma.js', () => ({
       update: vi.fn(),
       deleteMany: vi.fn(),
     },
-    $transaction: vi.fn(),
+    $transaction: vi.fn().mockImplementation(async (arg: unknown) => {
+      if (typeof arg === 'function') return arg(prisma);
+      return Promise.all(arg as unknown[]);
+    }),
     $queryRaw: vi.fn(),
   },
 }));
@@ -112,10 +115,14 @@ describe('markDisconnected (H4)', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('sets GRACE_PERIOD and returns roomId + nickname', async () => {
+    vi.mocked(prisma.participant.findUnique).mockResolvedValue({
+      id: 'p-guest',
+      room: { status: 'ACTIVE' },
+    } as never);
     vi.mocked(prisma.participant.update).mockResolvedValue({
       roomId: 'room-1',
       nickname: 'Bảo',
-      room: { status: 'ACTIVE' },
+      role: 'GUEST',
     } as never);
 
     const result = await markDisconnected('p-guest');
@@ -131,7 +138,7 @@ describe('markDisconnected (H4)', () => {
   });
 
   it('returns null when the participant row is gone (already left)', async () => {
-    vi.mocked(prisma.participant.update).mockRejectedValue(
+    vi.mocked(prisma.participant.findUnique).mockRejectedValue(
       Object.assign(new Error('Not found'), { code: 'P2025' }),
     );
     const result = await markDisconnected('p-gone');
@@ -163,7 +170,9 @@ describe('markConnected (H6)', () => {
   });
 
   it('returns null when the participant row is gone', async () => {
-    vi.mocked(prisma.participant.update).mockRejectedValue(new Error('P2025'));
+    vi.mocked(prisma.participant.update).mockRejectedValueOnce(
+      Object.assign(new Error('P2025'), { code: 'P2025' }),
+    );
     expect(await markConnected('gone')).toBeNull();
   });
 });
@@ -198,7 +207,6 @@ describe('onHostTimeout (H6 / §7.5)', () => {
   it('promotes earliest-joined CONNECTED participant to HOST', async () => {
     vi.mocked(prisma.participant.findUnique).mockResolvedValue(GRACE_HOST as never);
     vi.mocked(prisma.participant.findMany).mockResolvedValue([GUEST] as never);
-    vi.mocked(prisma.$transaction).mockResolvedValue([null, null] as never);
 
     const result = await onHostTimeout('p-host');
     expect(result?.roomClosed).toBe(false);
@@ -212,7 +220,7 @@ describe('onHostTimeout (H6 / §7.5)', () => {
 
     const result = await onHostTimeout('p-host');
     expect(result?.roomClosed).toBe(true);
-    expect(vi.mocked(prisma.$transaction)).not.toHaveBeenCalled();
+    expect(vi.mocked(prisma.$transaction)).toHaveBeenCalled();
   });
 
   it('returns null when the host is already gone', async () => {
@@ -233,10 +241,6 @@ describe('closeRoom (§7.6 / H7)', () => {
     ] as never);
     vi.mocked(prisma.room.update).mockResolvedValue(undefined as never);
     vi.mocked(prisma.participant.deleteMany).mockResolvedValue({ count: 2 } as never);
-    vi.mocked(prisma.$transaction).mockImplementation(async (ops: unknown[]) => {
-      // Execute each operation in sequence (they're already resolved promises)
-      return Promise.all(ops.map((op) => op));
-    });
     vi.mocked(prisma.room.findUniqueOrThrow).mockResolvedValue({ roomCode: 'ABC123' } as never);
 
     const result = await closeRoom('room-1');
@@ -261,9 +265,10 @@ describe('leaveRoom (§6.5 / H5)', () => {
   });
 
   it('Host leave with connected others and newHostParticipantId: HOST_CHANGED', async () => {
-    vi.mocked(prisma.participant.findUnique).mockResolvedValue(HOST as never);
+    vi.mocked(prisma.participant.findUnique)
+      .mockResolvedValueOnce(HOST as never)
+      .mockResolvedValueOnce(GUEST as never);
     vi.mocked(prisma.participant.findMany).mockResolvedValue([GUEST] as never);
-    vi.mocked(prisma.$transaction).mockResolvedValue([null, null] as never);
 
     const result = await leaveRoom('ABC123', 'token-host', 'p-guest');
     expect(result.eventType).toBe('HOST_CHANGED');

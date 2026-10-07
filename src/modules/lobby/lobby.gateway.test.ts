@@ -355,4 +355,3 @@ describe('H3 – lobbyEvents.stateChanged safety', () => {
     ).resolves.toBeUndefined();
   });
 });
-
