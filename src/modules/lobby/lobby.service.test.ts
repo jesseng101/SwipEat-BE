@@ -15,6 +15,7 @@ vi.mock('../../lib/prisma.js', () => ({
       findMany: vi.fn(),
       findFirst: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
       delete: vi.fn(),
       deleteMany: vi.fn(),
       count: vi.fn(),
@@ -151,16 +152,18 @@ describe('markDisconnected (H4)', () => {
 describe('markConnected (H6)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('sets CONNECTED and clears disconnectedAt', async () => {
-    vi.mocked(prisma.participant.update).mockResolvedValue({
+  it('switches a GRACE_PERIOD row to CONNECTED and clears disconnectedAt', async () => {
+    vi.mocked(prisma.participant.updateMany).mockResolvedValue({ count: 1 });
+    vi.mocked(prisma.participant.findUnique).mockResolvedValue({
       roomId: 'room-1',
       nickname: 'Bảo',
     } as never);
 
     const result = await markConnected('p-guest');
-    expect(result?.nickname).toBe('Bảo');
-    expect(vi.mocked(prisma.participant.update)).toHaveBeenCalledWith(
+    expect(result).toEqual({ roomId: 'room-1', nickname: 'Bảo' });
+    expect(vi.mocked(prisma.participant.updateMany)).toHaveBeenCalledWith(
       expect.objectContaining({
+        where: { id: 'p-guest', connectionStatus: 'GRACE_PERIOD' },
         data: expect.objectContaining({
           connectionStatus: 'CONNECTED',
           disconnectedAt: null,
@@ -169,10 +172,23 @@ describe('markConnected (H6)', () => {
     );
   });
 
+  it('returns null when the row is already CONNECTED, so only one caller broadcasts', async () => {
+    // First caller flips the row, the second finds nothing left to update.
+    vi.mocked(prisma.participant.updateMany)
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    vi.mocked(prisma.participant.findUnique).mockResolvedValue({
+      roomId: 'room-1',
+      nickname: 'Bảo',
+    } as never);
+
+    expect(await markConnected('p-guest')).not.toBeNull();
+    expect(await markConnected('p-guest')).toBeNull();
+    expect(vi.mocked(prisma.participant.findUnique)).toHaveBeenCalledTimes(1);
+  });
+
   it('returns null when the participant row is gone', async () => {
-    vi.mocked(prisma.participant.update).mockRejectedValueOnce(
-      Object.assign(new Error('P2025'), { code: 'P2025' }),
-    );
+    vi.mocked(prisma.participant.updateMany).mockResolvedValue({ count: 0 });
     expect(await markConnected('gone')).toBeNull();
   });
 });
@@ -182,20 +198,27 @@ describe('markConnected (H6)', () => {
 describe('onGuestTimeout (H6)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('deletes the participant and returns roomId + nickname', async () => {
+  it('deletes the participant only while still in GRACE_PERIOD', async () => {
     vi.mocked(prisma.participant.findUnique).mockResolvedValue(GRACE_GUEST as never);
-    vi.mocked(prisma.participant.delete).mockResolvedValue(GRACE_GUEST as never);
+    vi.mocked(prisma.participant.deleteMany).mockResolvedValue({ count: 1 });
 
     const result = await onGuestTimeout('p-guest');
     expect(result).toEqual({ roomId: 'room-1', nickname: 'Bảo' });
-    expect(vi.mocked(prisma.participant.delete)).toHaveBeenCalledWith({
-      where: { id: 'p-guest' },
+    expect(vi.mocked(prisma.participant.deleteMany)).toHaveBeenCalledWith({
+      where: { id: 'p-guest', connectionStatus: 'GRACE_PERIOD' },
     });
   });
 
-  it('returns null if the participant is no longer in GRACE_PERIOD', async () => {
+  it('returns null if the guest reconnected between the lookup and the delete', async () => {
+    vi.mocked(prisma.participant.findUnique).mockResolvedValue(GRACE_GUEST as never);
+    vi.mocked(prisma.participant.deleteMany).mockResolvedValue({ count: 0 });
+    expect(await onGuestTimeout('p-guest')).toBeNull();
+  });
+
+  it('returns null if the participant no longer exists', async () => {
     vi.mocked(prisma.participant.findUnique).mockResolvedValue(null);
     expect(await onGuestTimeout('p-guest')).toBeNull();
+    expect(vi.mocked(prisma.participant.deleteMany)).not.toHaveBeenCalled();
   });
 });
 

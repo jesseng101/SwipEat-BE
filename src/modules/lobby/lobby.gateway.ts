@@ -165,6 +165,56 @@ export async function handleCloseRoom(roomId: string): Promise<void> {
   }
 }
 
+// ─── Grace period helpers (H6) ───────────────────────────────────────────────
+
+/**
+ * Switches a GRACE_PERIOD participant back to CONNECTED and broadcasts
+ * PARTICIPANT_RECONNECTED. A no-op when another caller already did it, so the
+ * connection and disconnect handlers never broadcast it twice.
+ */
+async function restoreConnected(participantId: string): Promise<void> {
+  const back = await markConnected(participantId);
+  if (!back) return;
+  await lobbyEvents.stateChanged(back.roomId, {
+    type: 'PARTICIPANT_RECONNECTED',
+    participantId,
+    nickname: back.nickname,
+  });
+}
+
+/** Grace period over: Guest → removed (§7.4), Host → successor or close (§7.5). */
+async function onGraceExpired(participantId: string, isHost: boolean): Promise<void> {
+  // A socket arrived after the timer started (its handshake read CONNECTED): undo instead.
+  if (registry.socketsOf(participantId).length > 0) {
+    await restoreConnected(participantId);
+    return;
+  }
+
+  if (isHost) {
+    const result = await onHostTimeout(participantId);
+    if (!result) return;
+    if (result.roomClosed) {
+      await handleCloseRoom(result.roomId);
+    } else {
+      await lobbyEvents.stateChanged(result.roomId, {
+        type: 'HOST_CHANGED',
+        participantId,
+        nickname: result.oldHostNickname,
+        newHostParticipantId: result.newHostId,
+      });
+    }
+    return;
+  }
+
+  const result = await onGuestTimeout(participantId);
+  if (!result) return;
+  await lobbyEvents.stateChanged(result.roomId, {
+    type: 'PARTICIPANT_TIMED_OUT',
+    participantId,
+    nickname: result.nickname,
+  });
+}
+
 // ─── Connection handler (H2 + H4 + H6) ──────────────────────────────────────
 
 function registerConnectionHandler(io: AppServer) {
@@ -177,16 +227,9 @@ function registerConnectionHandler(io: AppServer) {
     // ── H6: If participant was in GRACE_PERIOD → reconnect ────────────────────
     if (socket.data.connectionStatus === 'GRACE_PERIOD') {
       graceTimers.cancel(participantId);
-      void (async () => {
-        const result = await markConnected(participantId);
-        if (result) {
-          await lobbyEvents.stateChanged(result.roomId, {
-            type: 'PARTICIPANT_RECONNECTED',
-            participantId,
-            nickname: result.nickname,
-          });
-        }
-      })();
+      restoreConnected(participantId).catch((err) => {
+        console.error(`[socket] Reconnect failed for participant ${participantId}:`, err);
+      });
     }
 
     // ── Register event listeners FIRST (synchronous) ─────────────────────────
@@ -229,6 +272,7 @@ function registerConnectionHandler(io: AppServer) {
         const result = await markDisconnected(participantId);
         if (!result) return; // Already left (via REST) — no grace period needed
 
+        // Reconnected before anyone was told: undo quietly, nothing to broadcast.
         if (registry.socketsOf(participantId).length > 0) {
           await markConnected(participantId);
           return;
@@ -240,72 +284,19 @@ function registerConnectionHandler(io: AppServer) {
           nickname: result.nickname,
         });
 
+        // Reconnected while broadcasting: undo (the connection handler may already have).
         if (registry.socketsOf(participantId).length > 0) {
-          const res2 = await markConnected(participantId);
-          if (res2) {
-            await lobbyEvents.stateChanged(res2.roomId, {
-              type: 'PARTICIPANT_RECONNECTED',
-              participantId,
-              nickname: res2.nickname,
-            });
-          }
+          await restoreConnected(participantId);
           return;
         }
 
-        const gracePeriodMs = env.GRACE_PERIOD_SECONDS * 1000;
-
-        // Determine grace timer handler based on role
-        const participant = await prisma.participant.findUnique({
-          where: { id: participantId },
-          select: { role: true },
-        });
-        if (!participant) return; // Already gone
-
-        if (registry.socketsOf(participantId).length > 0) {
-          const res3 = await markConnected(participantId);
-          if (res3) {
-            await lobbyEvents.stateChanged(res3.roomId, {
-              type: 'PARTICIPANT_RECONNECTED',
-              participantId,
-              nickname: res3.nickname,
-            });
-          }
-          return;
-        }
-
-        const isHost = participant.role === 'HOST';
-
-        graceTimers.start(participantId, gracePeriodMs, async () => {
-          if (registry.socketsOf(participantId).length > 0) return; // Reconnected before timer fires
-
-          if (isHost) {
-            // §7.5 Host timeout
-            const timeoutResult = await onHostTimeout(participantId);
-            if (!timeoutResult) return;
-
-            if (timeoutResult.roomClosed) {
-              await handleCloseRoom(timeoutResult.roomId);
-            } else {
-              await lobbyEvents.stateChanged(timeoutResult.roomId, {
-                type: 'HOST_CHANGED',
-                participantId,
-                nickname: timeoutResult.oldHostNickname,
-                newHostParticipantId: timeoutResult.newHostId,
-              });
-            }
-          } else {
-            // Guest timeout
-            const timeoutResult = await onGuestTimeout(participantId);
-            if (!timeoutResult) return;
-
-            await lobbyEvents.stateChanged(timeoutResult.roomId, {
-              type: 'PARTICIPANT_TIMED_OUT',
-              participantId,
-              nickname: timeoutResult.nickname,
-            });
-          }
-        });
-      })();
+        const isHost = result.role === 'HOST';
+        graceTimers.start(participantId, env.GRACE_PERIOD_SECONDS * 1000, () =>
+          onGraceExpired(participantId, isHost),
+        );
+      })().catch((err) => {
+        console.error(`[socket] Disconnect handling failed for participant ${participantId}:`, err);
+      });
     });
 
     // ── Async setup: join room channel, send initial SNAPSHOT, bump lastSeenAt ─
@@ -396,30 +387,7 @@ async function bootstrapGraceTimers(): Promise<void> {
     const remaining = Math.max(0, gracePeriodMs - elapsed);
     const isHost = participant.role === 'HOST';
 
-    graceTimers.start(participant.id, remaining, async () => {
-      if (isHost) {
-        const result = await onHostTimeout(participant.id);
-        if (!result) return;
-        if (result.roomClosed) {
-          await handleCloseRoom(result.roomId);
-        } else {
-          await lobbyEvents.stateChanged(result.roomId, {
-            type: 'HOST_CHANGED',
-            participantId: participant.id,
-            nickname: result.oldHostNickname,
-            newHostParticipantId: result.newHostId,
-          });
-        }
-      } else {
-        const result = await onGuestTimeout(participant.id);
-        if (!result) return;
-        await lobbyEvents.stateChanged(result.roomId, {
-          type: 'PARTICIPANT_TIMED_OUT',
-          participantId: participant.id,
-          nickname: result.nickname,
-        });
-      }
-    });
+    graceTimers.start(participant.id, remaining, () => onGraceExpired(participant.id, isHost));
   }
 
   if (disconnected.length > 0) {

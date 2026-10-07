@@ -202,17 +202,20 @@ export async function leaveRoom(
 /**
  * Called when a GUEST's grace period expires.
  * Deletes the participant row and broadcasts PARTICIPANT_TIMED_OUT.
- * Returns false if the participant no longer exists (already left or reconnected).
+ * Returns null if the participant no longer exists or reconnected meanwhile.
  */
 export async function onGuestTimeout(
   participantId: string,
 ): Promise<{ roomId: string; nickname: string } | null> {
-  const participant = await prisma.participant.findUnique({
-    where: { id: participantId, connectionStatus: 'GRACE_PERIOD' },
-  });
+  const participant = await prisma.participant.findUnique({ where: { id: participantId } });
   if (!participant) return null;
 
-  await prisma.participant.delete({ where: { id: participantId } });
+  // Delete only while still in GRACE_PERIOD, so a reconnect between the two queries wins.
+  const { count } = await prisma.participant.deleteMany({
+    where: { id: participantId, connectionStatus: 'GRACE_PERIOD' },
+  });
+  if (count === 0) return null;
+
   return { roomId: participant.roomId, nickname: participant.nickname };
 }
 
@@ -371,20 +374,21 @@ export async function markDisconnected(
 
 /**
  * Marks a participant as CONNECTED and clears disconnectedAt (reconnect within grace period).
- * Returns null if the participant no longer exists.
+ * Only switches a GRACE_PERIOD row, so when the connection and disconnect handlers race,
+ * exactly one caller gets a result and broadcasts PARTICIPANT_RECONNECTED.
+ * Returns null if the participant is already CONNECTED or no longer exists.
  */
 export async function markConnected(
   participantId: string,
 ): Promise<{ roomId: string; nickname: string } | null> {
-  try {
-    const updated = await prisma.participant.update({
-      where: { id: participantId },
-      data: { connectionStatus: 'CONNECTED', disconnectedAt: null, lastSeenAt: new Date() },
-      select: { roomId: true, nickname: true },
-    });
-    return updated;
-  } catch (err: unknown) {
-    if ((err as { code?: string })?.code === 'P2025') return null;
-    throw err;
-  }
+  const { count } = await prisma.participant.updateMany({
+    where: { id: participantId, connectionStatus: 'GRACE_PERIOD' },
+    data: { connectionStatus: 'CONNECTED', disconnectedAt: null, lastSeenAt: new Date() },
+  });
+  if (count === 0) return null;
+
+  return prisma.participant.findUnique({
+    where: { id: participantId },
+    select: { roomId: true, nickname: true },
+  });
 }

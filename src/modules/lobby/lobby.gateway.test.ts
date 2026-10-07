@@ -368,34 +368,55 @@ describe('H3 – lobbyEvents.stateChanged safety', () => {
 describe('H7 – runExpiryJob', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('broadcasts room:expired and disconnects sockets when a room expires', async () => {
+  it('emits room:expired before disconnecting the sockets, and marks them server-ended', async () => {
     const { createServer } = await import('node:http');
-    const { initSocket, runExpiryJob } = await import('./lobby.gateway.js');
+    const { initSocket, runExpiryJob, stopExpiryJob, registry } =
+      await import('./lobby.gateway.js');
     const { expireRooms, deleteOldRooms } = await import('./lobby.service.js');
 
-    // Initialize ioInstance with a real test server so runExpiryJob can use it
-    const httpServer = createServer();
-    const io = initSocket(httpServer);
-
-    const mockEmit = vi.fn();
-    const mockTo = vi.fn().mockReturnValue({ emit: mockEmit });
-    vi.spyOn(io, 'to').mockImplementation(mockTo as never);
-
+    // initSocket() also restores grace timers (first findMany) before the job runs (second).
+    vi.mocked(prisma.participant.findMany)
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([{ id: 'p-host' }, { id: 'p-guest' }] as never);
     vi.mocked(expireRooms).mockResolvedValue([{ id: 'room-uuid-1', roomCode: 'ABC123' } as never]);
     vi.mocked(deleteOldRooms).mockResolvedValue(0);
 
-    vi.mocked(prisma.participant.findMany).mockResolvedValue([
-      { id: 'p-host' },
-      { id: 'p-guest' },
-    ] as never);
+    const io = initSocket(createServer());
+    try {
+      const mockEmit = vi.fn();
+      const mockTo = vi.fn().mockReturnValue({ emit: mockEmit });
+      vi.spyOn(io, 'to').mockImplementation(mockTo as never);
 
-    await runExpiryJob();
+      // One open socket per participant, as the connection handler would register them.
+      const sockets = ['p-host', 'p-guest'].map((participantId, i) => {
+        const socket = {
+          id: `s-${i}`,
+          data: {} as { endedByServer?: boolean },
+          disconnect: vi.fn(),
+        };
+        io.sockets.sockets.set(socket.id, socket as never);
+        registry.add(participantId, socket.id);
+        return socket;
+      });
 
-    // Verify broadcast
-    expect(mockTo).toHaveBeenCalledWith('room:room-uuid-1');
-    expect(mockEmit).toHaveBeenCalledWith('room:expired', { roomCode: 'ABC123' });
+      await runExpiryJob();
 
-    // Verify it tries to cleanup
-    expect(expireRooms).toHaveBeenCalled();
+      expect(mockTo).toHaveBeenCalledWith('room:room-uuid-1');
+      expect(mockEmit).toHaveBeenCalledWith('room:expired', { roomCode: 'ABC123' });
+      for (const socket of sockets) {
+        expect(socket.data.endedByServer).toBe(true);
+        expect(socket.disconnect).toHaveBeenCalledWith(true);
+        // Emitting after disconnect would reach nobody (round-1 bug).
+        expect(mockEmit.mock.invocationCallOrder[0]).toBeLessThan(
+          socket.disconnect.mock.invocationCallOrder[0]!,
+        );
+      }
+      expect(registry.socketsOf('p-host')).toEqual([]);
+      expect(registry.socketsOf('p-guest')).toEqual([]);
+    } finally {
+      stopExpiryJob();
+      io.sockets.sockets.clear();
+      await io.close();
+    }
   });
 });
