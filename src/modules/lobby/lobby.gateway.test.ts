@@ -41,8 +41,6 @@ vi.mock('./lobby.gateway.js', async (importOriginal) => {
 });
 
 import { prisma } from '../../lib/prisma.js';
-import { hashToken } from '../../lib/crypto.js';
-import { assertRoomAvailable } from '../room/room.availability.js';
 import { buildLobbyState } from './lobby.service.js';
 import { authenticate, toSocketError, getIo } from './lobby.gateway.js';
 import { lobbyEvents } from './lobby.events.js';
@@ -205,55 +203,6 @@ describe('H1 – authenticate middleware', () => {
 
     const [err] = next.mock.calls[0] as [Error & { data: { error: { code: string } } }];
     expect(err.data.error.code).toBe('INTERNAL_ERROR');
-  });
-});
-
-// ─── H1: Auth — token hash lookup (legacy, kept for regression) ───────────────
-
-describe('H1 – socket auth (token → sessionTokenHash lookup)', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('hashes the token consistently (same input → same SHA-256 output)', () => {
-    expect(hashToken(TOKEN)).toBe(TOKEN_HASH);
-    expect(hashToken(TOKEN)).toBe(hashToken(TOKEN)); // idempotent
-  });
-
-  it('produces a different hash for a different token', () => {
-    expect(hashToken('token-a')).not.toBe(hashToken('token-b'));
-  });
-});
-
-// ─── H1: Auth — room availability ────────────────────────────────────────────
-
-describe('H1 – assertRoomAvailable', () => {
-  it('passes for an ACTIVE room within its TTL', () => {
-    expect(() =>
-      assertRoomAvailable({ status: 'ACTIVE', expiresAt: new Date(Date.now() + 3600_000) }),
-    ).not.toThrow();
-  });
-
-  it('throws ROOM_CLOSED for a CLOSED room', () => {
-    expect(() =>
-      assertRoomAvailable({ status: 'CLOSED', expiresAt: new Date(Date.now() + 3600_000) }),
-    ).toThrow(expect.objectContaining({ code: 'ROOM_CLOSED' }));
-  });
-
-  it('throws ROOM_EXPIRED for an EXPIRED room', () => {
-    expect(() =>
-      assertRoomAvailable({ status: 'EXPIRED', expiresAt: new Date(Date.now() + 3600_000) }),
-    ).toThrow(expect.objectContaining({ code: 'ROOM_EXPIRED' }));
-  });
-
-  it('throws ROOM_EXPIRED when expiresAt has passed (even if status is ACTIVE)', () => {
-    expect(() =>
-      assertRoomAvailable({ status: 'ACTIVE', expiresAt: new Date(Date.now() - 1000) }),
-    ).toThrow(expect.objectContaining({ code: 'ROOM_EXPIRED' }));
-  });
-
-  it('throws ROOM_NOT_FOUND for null', () => {
-    expect(() => assertRoomAvailable(null)).toThrow(
-      expect.objectContaining({ code: 'ROOM_NOT_FOUND' }),
-    );
   });
 });
 

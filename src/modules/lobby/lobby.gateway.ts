@@ -67,10 +67,7 @@ export function toSocketError(code: string, message: string): Error {
  *
  * Exported so it can be unit-tested independently (#3).
  */
-export async function authenticate(
-  socket: AppSocket,
-  next: (err?: Error) => void,
-): Promise<void> {
+export async function authenticate(socket: AppSocket, next: (err?: Error) => void): Promise<void> {
   try {
     const auth = socket.handshake.auth as { token?: unknown };
 
@@ -123,7 +120,7 @@ function makeAuthMiddleware(io: AppServer) {
 
 function registerConnectionHandler(io: AppServer) {
   // NOTE: the handler is NOT async — listeners are registered synchronously so
-  // they are available immediately (e.g. lobby:sync fired right on connect).\
+  // they are available immediately (e.g. lobby:sync fired right on connect).
   // The async setup (join room, build snapshot, bump lastSeenAt) runs in a
   // self-executing async block that is explicitly caught so a failed query never
   // becomes an unhandled rejection that crashes the Node process.
@@ -136,10 +133,7 @@ function registerConnectionHandler(io: AppServer) {
     // immediately on connect (e.g. F7 reconnect) always get an ack.
     socket.on(
       'lobby:sync',
-      (
-        _payload: Record<string, never>,
-        ack: ((state: LobbyStateDto) => void) | undefined,
-      ) => {
+      (_payload: Record<string, never>, ack: ((state: LobbyStateDto) => void) | undefined) => {
         // Guard: client may emit without a callback (e.g. fire-and-forget).
         if (typeof ack !== 'function') return;
 

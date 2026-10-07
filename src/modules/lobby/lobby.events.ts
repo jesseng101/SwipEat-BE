@@ -25,12 +25,7 @@ export const lobbyEvents = {
   async stateChanged(roomId: string, event: LobbyEvent): Promise<void> {
     try {
       const io = getIo();
-      const state = await buildLobbyState(
-        roomId,
-        event.type,
-        event.participantId,
-        event.nickname,
-      );
+      const state = await buildLobbyState(roomId, event.type, event.participantId, event.nickname);
       io.to(`room:${roomId}`).emit('lobby:state', state);
     } catch (err) {
       console.error(`[socket] Failed to broadcast state for room ${roomId}:`, err);

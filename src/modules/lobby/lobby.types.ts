@@ -3,6 +3,8 @@
 // RoomDto and ParticipantDto are re-exported from room.mapper.ts to avoid drift.
 // LobbyEventType is re-exported from lobby.events.ts.
 
+import type { Participant } from '@prisma/client';
+
 import type { ParticipantDto, RoomDto } from '../room/room.mapper.js';
 import type { LobbyEventType } from './lobby.events.js';
 
@@ -35,5 +37,5 @@ export interface SocketData {
   participantId: string;
   roomId: string;
   roomCode: string;
-  connectionStatus: string;
+  connectionStatus: Participant['connectionStatus'];
 }
