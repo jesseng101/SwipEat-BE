@@ -362,9 +362,9 @@ Planned on top of this:
 
 ### 7.3 Client → server events
 
-| Event        | Payload | Ack                     | Purpose                 | Status                                                                                         |
-| ------------ | ------- | ----------------------- | ----------------------- | ---------------------------------------------------------------------------------------------- |
-| `lobby:sync` | `{}`    | `(res: LobbyStateDto \\ | ErrorResponse) => void` | Force a resync (after reconnect, or when the tab was hidden). Safe to send right on `connect`. | 🚧 H3 |
+| Event        | Payload | Ack                                             | Purpose                                                                                        | Status |
+| ------------ | ------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------ |
+| `lobby:sync` | `{}`    | `(res: LobbyStateDto \| ErrorResponse) => void` | Force a resync (after reconnect, or when the tab was hidden). Safe to send right on `connect`. | 🚧 H3  |
 
 ```ts
 /** Same shape as every REST error (§5). */
