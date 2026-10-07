@@ -2,7 +2,7 @@
 
 |              |                                                                                                                  |
 | ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.2.1 – 7 Oct 2026                                                                                              |
+| **Version**  | v0.2.2 – 7 Oct 2026                                                                                              |
 | **Owner**    | Nguyễn Anh Thy (Tech Lead)                                                                                       |
 | **Scope**    | EPIC 1 – Room creation, Guest onboarding, Lobby & real-time sync                                                 |
 | **Based on** | Epic 1 Requirement Specification (BR-01…BR-12, FR-01…FR-16), BA decisions of 29 Sep 2026, `prisma/schema.prisma` |
@@ -70,6 +70,7 @@ The same Zod schemas run on FE (instant feedback) and BE (authoritative): BE `sr
 4. Length after steps 1–3 must be **2–20 characters** (counted as code points, like Postgres `VARCHAR(20)`).
 5. Allowed: Unicode letters, combining marks, numbers, single internal spaces. Emoji and symbols are rejected.
    Regex: `^[\p{L}\p{M}\p{N}]+(?: [\p{L}\p{M}\p{N}]+)*$` (flag `u`).
+   Also rejected: anything matching `[\p{Me}\p{Variation_Selector}]` (flag `u`) – enclosing marks and variation selectors turn letters/digits into emoji (`1️⃣`, `A⃝`) although they are `\p{M}`.
 6. **Normalized key** (uniqueness) = result of step 3, lower-cased with `toLocaleLowerCase('vi')`. `"bẢO"` and `"Bảo"` collide; `"Bảo"` and `"Bao"` do not.
 
 The display nickname (after steps 1–3) is stored in `nickname`, the key in `normalized_nickname`. Responses always return the display nickname.
@@ -459,3 +460,4 @@ REST calls and the handshake check `expiresAt` themselves, so correctness never 
 | 0.1     | 2026-09-29 | Initial draft (Tech Lead)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 0.2     | 2026-10-01 | Aligned with the BA decisions of 29 Sep and the code on `dev`: grace period 60 s; room code A–Z0–9; share link `/join/<code>` (no share token, single preview endpoint `GET /rooms/:roomCode`); `CLOSED` status + `ROOM_CLOSED`; `NEW_HOST_REQUIRED`, `INVALID_NEW_HOST`, `NOT_FOUND`, `413` for large bodies; `details[].rule` ids; Host transfer rules; several tabs = one participant (`session:ended` replaces `session:replaced`); `room:closed`; expiry job every minute + 7-day cleanup; health endpoint; `newHostParticipantId` in `lastEvent`; implementation status marks. |
 | 0.2.1   | 2026-10-07 | `lobby:sync` ack: on an unexpected failure it receives the §5 error shape (`INTERNAL_ERROR`) instead of a `LobbyStateDto` (§5, §7.3).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 0.2.2   | 2026-10-07 | Nickname: enclosing marks and variation selectors are rejected (`charset`), so keycap/circled emoji such as `1️⃣` fail like other emoji (§3.1). Matches the FE rule.                                                                                                                                                                                                                                                                                                                                                                                                                  |

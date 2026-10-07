@@ -73,6 +73,13 @@ describe('POST /api/v1/rooms', () => {
     expect(res.body.error.details[0]).toEqual({ field: 'nickname', rule: 'min_length' });
   });
 
+  it('400 VALIDATION_ERROR for a keycap emoji nickname (BR-02)', async () => {
+    const res = await createRoom({ nickname: '1️⃣', referencePoint: validReferencePoint });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details[0]).toEqual({ field: 'nickname', rule: 'charset' });
+  });
+
   it.each([
     ['missing referencePoint', { nickname: 'Thy' }, 'referencePoint'],
     [
