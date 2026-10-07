@@ -1,5 +1,6 @@
 // src/modules/lobby/lobby.gateway.test.ts
-// Unit tests for H1 (socket auth) and H2 (buildLobbyState sorting).
+// Unit tests for H1 (socket auth middleware), H2 (buildLobbyState sorting),
+// and H3 (lobbyEvents.stateChanged broadcast).
 // Uses Vitest with vi.mock to isolate DB and crypto dependencies.
 
 import { createHash } from 'node:crypto';
@@ -28,10 +29,23 @@ vi.mock('../../config/env.js', () => ({
   },
 }));
 
+// Mock getIo so lobby.events tests don't require a real Socket.IO server.
+// We spread the real module so all other exports (authenticate, toSocketError, etc.)
+// are preserved; only getIo is replaced.
+vi.mock('./lobby.gateway.js', async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  return {
+    ...actual,
+    getIo: vi.fn(),
+  };
+});
+
 import { prisma } from '../../lib/prisma.js';
 import { hashToken } from '../../lib/crypto.js';
 import { assertRoomAvailable } from '../room/room.availability.js';
 import { buildLobbyState } from './lobby.service.js';
+import { authenticate, toSocketError, getIo } from './lobby.gateway.js';
+import { lobbyEvents } from './lobby.events.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -51,7 +65,7 @@ const ROOM_BASE = {
   status: 'ACTIVE' as const,
   maxParticipants: 10,
   createdAt: new Date('2026-09-30T08:00:00Z'),
-  expiresAt: new Date('2026-10-01T08:00:00Z'),
+  expiresAt: new Date(Date.now() + 3600_000), // always in the future
   closedAt: null,
 };
 
@@ -81,37 +95,123 @@ const GUEST_PARTICIPANT = {
   disconnectedAt: null,
 };
 
-// ─── H1: Auth — token hash lookup ─────────────────────────────────────────────
+/** Build a minimal fake AppSocket for authenticate() tests. */
+function makeSocket(token: unknown): {
+  handshake: { auth: { token?: unknown } };
+  data: Record<string, unknown>;
+} {
+  return {
+    handshake: { auth: { token } },
+    data: {},
+  };
+}
 
-describe('H1 – socket auth (token → sessionTokenHash lookup)', () => {
+// ─── H1: toSocketError helper ─────────────────────────────────────────────────
+
+describe('toSocketError', () => {
+  it('attaches structured .data to the error', () => {
+    const err = toSocketError('ROOM_CLOSED', 'This room has been closed.');
+    expect(err.message).toBe('This room has been closed.');
+    expect((err as unknown as { data: unknown }).data).toEqual({
+      error: { code: 'ROOM_CLOSED', message: 'This room has been closed.' },
+    });
+  });
+});
+
+// ─── H1: authenticate middleware ──────────────────────────────────────────────
+
+describe('H1 – authenticate middleware', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('resolves a valid token to the correct participant', async () => {
+  it('calls next() with no error for a valid token and ACTIVE room', async () => {
     vi.mocked(prisma.participant.findUnique).mockResolvedValue({
       ...HOST_PARTICIPANT,
       room: ROOM_BASE,
     } as never);
 
-    const result = await prisma.participant.findUnique({
-      where: { sessionTokenHash: TOKEN_HASH },
-      include: { room: true },
-    });
+    const socket = makeSocket(TOKEN);
+    const next = vi.fn();
+    await authenticate(socket as never, next);
 
-    expect(result).not.toBeNull();
-    expect(result?.id).toBe('p-host');
-    expect(result?.sessionTokenHash).toBe(TOKEN_HASH);
+    expect(next).toHaveBeenCalledWith(); // no error
+    expect(socket.data.participantId).toBe('p-host');
+    expect(socket.data.roomCode).toBe('ABC123');
   });
 
-  it('returns null for an unknown token', async () => {
+  it('calls next(INVALID_SESSION) when token is missing', async () => {
+    const socket = makeSocket(undefined);
+    const next = vi.fn();
+    await authenticate(socket as never, next);
+
+    expect(next).toHaveBeenCalledOnce();
+    const [err] = next.mock.calls[0] as [Error & { data: { error: { code: string } } }];
+    expect(err.data.error.code).toBe('INVALID_SESSION');
+  });
+
+  it('calls next(INVALID_SESSION) when token is not a string (e.g. a number)', async () => {
+    const socket = makeSocket(12345);
+    const next = vi.fn();
+    await authenticate(socket as never, next);
+
+    const [err] = next.mock.calls[0] as [Error & { data: { error: { code: string } } }];
+    expect(err.data.error.code).toBe('INVALID_SESSION');
+  });
+
+  it('calls next(INVALID_SESSION) when token is not found in DB', async () => {
     vi.mocked(prisma.participant.findUnique).mockResolvedValue(null);
 
-    const result = await prisma.participant.findUnique({
-      where: { sessionTokenHash: sha256('bogus-token') },
-      include: { room: true },
-    });
+    const socket = makeSocket('unknown-token');
+    const next = vi.fn();
+    await authenticate(socket as never, next);
 
-    expect(result).toBeNull();
+    const [err] = next.mock.calls[0] as [Error & { data: { error: { code: string } } }];
+    expect(err.data.error.code).toBe('INVALID_SESSION');
   });
+
+  it('calls next(ROOM_CLOSED) when the room is CLOSED', async () => {
+    vi.mocked(prisma.participant.findUnique).mockResolvedValue({
+      ...HOST_PARTICIPANT,
+      room: { ...ROOM_BASE, status: 'CLOSED' },
+    } as never);
+
+    const socket = makeSocket(TOKEN);
+    const next = vi.fn();
+    await authenticate(socket as never, next);
+
+    const [err] = next.mock.calls[0] as [Error & { data: { error: { code: string } } }];
+    expect(err.data.error.code).toBe('ROOM_CLOSED');
+  });
+
+  it('calls next(ROOM_EXPIRED) when the room is EXPIRED', async () => {
+    vi.mocked(prisma.participant.findUnique).mockResolvedValue({
+      ...HOST_PARTICIPANT,
+      room: { ...ROOM_BASE, status: 'EXPIRED' },
+    } as never);
+
+    const socket = makeSocket(TOKEN);
+    const next = vi.fn();
+    await authenticate(socket as never, next);
+
+    const [err] = next.mock.calls[0] as [Error & { data: { error: { code: string } } }];
+    expect(err.data.error.code).toBe('ROOM_EXPIRED');
+  });
+
+  it('calls next(INTERNAL_ERROR) when an unexpected exception is thrown', async () => {
+    vi.mocked(prisma.participant.findUnique).mockRejectedValue(new Error('DB exploded'));
+
+    const socket = makeSocket(TOKEN);
+    const next = vi.fn();
+    await authenticate(socket as never, next);
+
+    const [err] = next.mock.calls[0] as [Error & { data: { error: { code: string } } }];
+    expect(err.data.error.code).toBe('INTERNAL_ERROR');
+  });
+});
+
+// ─── H1: Auth — token hash lookup (legacy, kept for regression) ───────────────
+
+describe('H1 – socket auth (token → sessionTokenHash lookup)', () => {
+  beforeEach(() => vi.clearAllMocks());
 
   it('hashes the token consistently (same input → same SHA-256 output)', () => {
     expect(hashToken(TOKEN)).toBe(TOKEN_HASH);
@@ -220,5 +320,50 @@ describe('H2 – buildLobbyState participant sorting', () => {
     expect(state.room.shareUrl).toBe('http://localhost:5173/join/ABC123');
     expect(state.room.participantCount).toBe(2);
     expect(state.room.status).toBe('ACTIVE');
+  });
+});
+
+// ─── H3: lobbyEvents.stateChanged ────────────────────────────────────────────
+
+describe('H3 – lobbyEvents.stateChanged', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('broadcasts lobby:state with participantId and nickname in lastEvent', async () => {
+    const mockEmit = vi.fn();
+    const mockTo = vi.fn().mockReturnValue({ emit: mockEmit });
+    vi.mocked(getIo).mockReturnValue({ to: mockTo } as never);
+
+    vi.mocked(prisma.room.findUniqueOrThrow).mockResolvedValue({
+      ...ROOM_BASE,
+      participants: [HOST_PARTICIPANT, GUEST_PARTICIPANT],
+    } as never);
+
+    await lobbyEvents.stateChanged('room-uuid-1', {
+      type: 'PARTICIPANT_JOINED',
+      participantId: 'p-guest',
+      nickname: 'Bảo',
+    });
+
+    expect(mockTo).toHaveBeenCalledWith('room:room-uuid-1');
+    expect(mockEmit).toHaveBeenCalledWith(
+      'lobby:state',
+      expect.objectContaining({
+        lastEvent: {
+          type: 'PARTICIPANT_JOINED',
+          participantId: 'p-guest',
+          nickname: 'Bảo',
+        },
+      }),
+    );
+  });
+
+  it('does not throw when getIo fails (broadcast failure is non-fatal)', async () => {
+    vi.mocked(getIo).mockImplementation(() => {
+      throw new Error('io not ready');
+    });
+
+    await expect(
+      lobbyEvents.stateChanged('room-uuid-1', { type: 'SNAPSHOT' }),
+    ).resolves.toBeUndefined();
   });
 });

@@ -1,41 +1,13 @@
 // src/modules/lobby/lobby.types.ts
 // Shared types for the lobby module — mirrors api-contract.md §4.
+// RoomDto and ParticipantDto are re-exported from room.mapper.ts to avoid drift.
+// LobbyEventType is re-exported from lobby.events.ts.
 
-export type LobbyEventType =
-  | 'SNAPSHOT'
-  | 'PARTICIPANT_JOINED'
-  | 'PARTICIPANT_LEFT'
-  | 'PARTICIPANT_TIMED_OUT'
-  | 'PARTICIPANT_DISCONNECTED'
-  | 'PARTICIPANT_RECONNECTED'
-  | 'HOST_CHANGED';
+import type { ParticipantDto, RoomDto } from '../room/room.mapper.js';
+import type { LobbyEventType } from './lobby.events.js';
 
-export interface ReferencePoint {
-  lat: number;
-  lng: number;
-  label: string;
-}
-
-export interface RoomDto {
-  roomCode: string;
-  /** Share URL per api-contract §9: /join/<code> */
-  shareUrl: string;
-  referencePoint: ReferencePoint;
-  status: 'ACTIVE' | 'EXPIRED' | 'CLOSED';
-  maxParticipants: number;
-  /** Counts ALL participants including GRACE_PERIOD (they still hold a slot, BR-07) */
-  participantCount: number;
-  createdAt: string;
-  expiresAt: string;
-}
-
-export interface ParticipantDto {
-  participantId: string;
-  nickname: string;
-  role: 'HOST' | 'GUEST';
-  connectionStatus: 'CONNECTED' | 'GRACE_PERIOD';
-  joinedAt: string;
-}
+export type { LobbyEventType } from './lobby.events.js';
+export type { ParticipantDto, RoomDto } from '../room/room.mapper.js';
 
 export interface LobbyStateDto {
   room: RoomDto;

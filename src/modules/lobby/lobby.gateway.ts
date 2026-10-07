@@ -44,71 +44,78 @@ type AppSocket = IOSocket<
   SocketData
 >;
 
+// ─── Auth middleware helper ───────────────────────────────────────────────────
+
+/**
+ * Builds a Socket.IO connect_error with a structured { error: { code, message } }
+ * payload that the FE can read from `err.data`. Avoids repeating the cast pattern.
+ */
+export function toSocketError(code: string, message: string): Error {
+  const err = new Error(message);
+  (err as NodeJS.ErrnoException & { data: unknown }).data = {
+    error: { code, message },
+  };
+  return err;
+}
+
 // ─── Auth middleware (H1) ─────────────────────────────────────────────────────
 
 /**
  * Validates the bearer token sent in Socket.IO handshake auth.
  * Client must connect with: io(URL, { auth: { token: participantToken } })
  * Matches api-contract §authentication (H1 findByToken).
+ *
+ * Exported so it can be unit-tested independently (#3).
  */
-function makeAuthMiddleware(io: AppServer) {
-  io.use(async (socket: AppSocket, next: (err?: Error) => void) => {
-    try {
-      const auth = socket.handshake.auth as { token?: string };
+export async function authenticate(
+  socket: AppSocket,
+  next: (err?: Error) => void,
+): Promise<void> {
+  try {
+    const auth = socket.handshake.auth as { token?: unknown };
 
-      if (!auth.token) {
-        const err = new Error('Missing session token.');
-        (err as NodeJS.ErrnoException & { data: unknown }).data = {
-          error: { code: 'INVALID_SESSION', message: 'Missing session token.' },
-        };
-        return next(err);
-      }
-
-      const tokenHash = hashToken(auth.token);
-
-      const participant = await prisma.participant.findUnique({
-        where: { sessionTokenHash: tokenHash },
-        include: { room: true },
-      });
-
-      if (!participant) {
-        const appErr = invalidSession();
-        const err = new Error(appErr.message);
-        (err as NodeJS.ErrnoException & { data: unknown }).data = {
-          error: { code: appErr.code, message: appErr.message },
-        };
-        return next(err);
-      }
-
-      // assertRoomAvailable throws roomClosed() or roomExpired() if the room is unavailable.
-      // We convert the AppError into the Socket.IO connect_error shape.
-      try {
-        assertRoomAvailable(participant.room);
-      } catch (appErr: unknown) {
-        const { code, message } = appErr as { code: string; message: string };
-        const socketErr = new Error(message);
-        (socketErr as NodeJS.ErrnoException & { data: unknown }).data = {
-          error: { code, message },
-        };
-        return next(socketErr);
-      }
-
-      socket.data.participantId = participant.id;
-      socket.data.roomId = participant.roomId;
-      socket.data.roomCode = participant.room.roomCode;
-      socket.data.connectionStatus = participant.connectionStatus;
-
-      next();
-    } catch (err) {
-      console.error('[socket] Auth middleware error:', err);
-      // Include structured error data so the FE can read the code (non-blocking fix).
-      const message = 'Something went wrong. Please try again.';
-      const socketErr = new Error(message);
-      (socketErr as NodeJS.ErrnoException & { data: unknown }).data = {
-        error: { code: 'INTERNAL_ERROR', message },
-      };
-      next(socketErr);
+    if (!auth.token || typeof auth.token !== 'string') {
+      return next(toSocketError('INVALID_SESSION', 'Missing session token.'));
     }
+
+    const tokenHash = hashToken(auth.token);
+
+    const participant = await prisma.participant.findUnique({
+      where: { sessionTokenHash: tokenHash },
+      include: { room: true },
+    });
+
+    if (!participant) {
+      const appErr = invalidSession();
+      return next(toSocketError(appErr.code, appErr.message));
+    }
+
+    // assertRoomAvailable throws roomClosed() or roomExpired() if the room is unavailable.
+    // We convert the AppError into the Socket.IO connect_error shape.
+    try {
+      assertRoomAvailable(participant.room);
+    } catch (appErr: unknown) {
+      const { code, message } = appErr as { code: string; message: string };
+      return next(toSocketError(code, message));
+    }
+
+    socket.data.participantId = participant.id;
+    socket.data.roomId = participant.roomId;
+    socket.data.roomCode = participant.room.roomCode;
+    socket.data.connectionStatus = participant.connectionStatus;
+
+    next();
+  } catch (err) {
+    console.error('[socket] Auth middleware error:', err);
+    // Include structured error data so the FE can read the code (non-blocking fix).
+    // Use a fixed, user-safe message so internal details don't leak (NFR-06).
+    next(toSocketError('INTERNAL_ERROR', 'Something went wrong. Please try again.'));
+  }
+}
+
+function makeAuthMiddleware(io: AppServer) {
+  io.use((socket: AppSocket, next: (err?: Error) => void) => {
+    void authenticate(socket, next);
   });
 }
 
@@ -116,7 +123,7 @@ function makeAuthMiddleware(io: AppServer) {
 
 function registerConnectionHandler(io: AppServer) {
   // NOTE: the handler is NOT async — listeners are registered synchronously so
-  // they are available immediately (e.g. lobby:sync fired right on connect).
+  // they are available immediately (e.g. lobby:sync fired right on connect).\
   // The async setup (join room, build snapshot, bump lastSeenAt) runs in a
   // self-executing async block that is explicitly caught so a failed query never
   // becomes an unhandled rejection that crashes the Node process.
@@ -129,12 +136,23 @@ function registerConnectionHandler(io: AppServer) {
     // immediately on connect (e.g. F7 reconnect) always get an ack.
     socket.on(
       'lobby:sync',
-      async (_payload: Record<string, never>, ack: (state: LobbyStateDto) => void) => {
-        try {
-          ack(await buildLobbyState(roomId, 'SNAPSHOT'));
-        } catch (err) {
-          console.error('[socket] lobby:sync error:', err);
-        }
+      (
+        _payload: Record<string, never>,
+        ack: ((state: LobbyStateDto) => void) | undefined,
+      ) => {
+        // Guard: client may emit without a callback (e.g. fire-and-forget).
+        if (typeof ack !== 'function') return;
+
+        void buildLobbyState(roomId, 'SNAPSHOT')
+          .then((state) => ack(state))
+          .catch((err) => {
+            console.error('[socket] lobby:sync error:', err);
+            // Ack with a structured error so the client isn't left hanging.
+            // Cast needed because the typed ack only accepts LobbyStateDto.
+            (ack as (v: unknown) => void)({
+              error: { code: 'INTERNAL_ERROR', message: 'Something went wrong. Please try again.' },
+            });
+          });
       },
     );
 
