@@ -9,3 +9,6 @@ coverage/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Place-data tooling output (raw crawls and built catalog)
+scripts/places/out/
