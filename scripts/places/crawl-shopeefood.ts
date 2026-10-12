@@ -1,164 +1,194 @@
 /**
- * Crawls Ho Chi Minh City restaurants from ShopeeFood into raw files:
+ * Crawls Ho Chi Minh City restaurants from shopeefood.vn into out/infos.jsonl.
  *
- *   1. ids    – collect restaurant ids with search_global. One search returns at most a few
- *               hundred ids, so the crawler runs one search per category and per keyword and
- *               takes the union. A search whose total exceeds what it returned is "saturated";
- *               --split-saturated re-runs saturated categories once per keyword.
- *   2. infos  – fetch details with get_infos in batches, appended to infos.jsonl.
+ * ShopeeFood signs every API request with anti-bot headers that only the site's own client can
+ * produce, so the API cannot be called directly. Instead this script drives a real Chrome window:
+ * for each keyword it opens the search page and clicks through the numbered pages, and records
+ * every `get_infos` response the site receives (one entry per restaurant shown).
  *
- * Both phases resume where they stopped: finished queries and fetched ids are skipped.
+ * Resumable: finished keywords and restaurants already in infos.jsonl are skipped.
  *
- *   npx tsx scripts/places/crawl-shopeefood.ts [--by all|categories|keywords]
- *     [--split-saturated] [--delay 400] [--batch 100] [--out scripts/places/out]
+ *   npx tsx scripts/places/crawl-shopeefood.ts [--delay 1500] [--max-pages 50]
+ *     [--channel chrome] [--out scripts/places/out]
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { ShopeeFoodClient, type SearchQuery } from './shopeefood.js';
+import { chromium, type Page, type Response } from 'playwright';
 
-interface QueryResult {
-  returned: number;
+import { findPageEntry } from './pagination.js';
+import { HCM_SEARCH_URL, type DeliveryInfo, type SearchGroup } from './shopeefood.js';
+
+interface KeywordResult {
+  /** Matches search_global reported for the food service. */
   total: number;
+  pages: number;
+  /** Restaurants recorded from this keyword's pages (including ones seen before). */
+  seen: number;
 }
 
-interface IdsFile {
-  ids: number[];
-  queries: Record<string, QueryResult>;
+interface CrawlState {
+  keywords: Record<string, KeywordResult>;
 }
+
+const FOOD_SERVICE_ID = 1;
+/** How long to wait for the site's get_infos after loading or turning a page. */
+const RESPONSE_TIMEOUT_MS = 15_000;
 
 const { values: args } = parseArgs({
   options: {
-    by: { type: 'string', default: 'all' },
-    'split-saturated': { type: 'boolean', default: false },
-    delay: { type: 'string', default: '400' },
-    batch: { type: 'string', default: '100' },
+    delay: { type: 'string', default: '1500' },
+    'max-pages': { type: 'string', default: '50' },
+    channel: { type: 'string', default: 'chrome' },
     out: { type: 'string', default: join(import.meta.dirname, 'out') },
   },
 });
 
-if (!['all', 'categories', 'keywords'].includes(args.by)) {
-  throw new Error(`--by must be all, categories or keywords (got "${args.by}")`);
-}
-
+const delayMs = Number(args.delay);
+const maxPages = Number(args['max-pages']);
 const outDir = args.out;
-const idsPath = join(outDir, 'ids.json');
 const infosPath = join(outDir, 'infos.jsonl');
+const statePath = join(outDir, 'crawl-state.json');
 mkdirSync(outDir, { recursive: true });
 
-const client = new ShopeeFoodClient(Number(args.delay));
-const categories = readJson<{ id: number }[]>(join(import.meta.dirname, 'categories.hcm.json'));
-const keywords = readJson<string[]>(join(import.meta.dirname, 'keywords.vi.json'));
+const keywords = JSON.parse(
+  readFileSync(join(import.meta.dirname, 'keywords.vi.json'), 'utf8'),
+) as string[];
+const state: CrawlState = existsSync(statePath)
+  ? (JSON.parse(readFileSync(statePath, 'utf8')) as CrawlState)
+  : { keywords: {} };
+const recorded = loadRecordedIds();
 
-const state: IdsFile = existsSync(idsPath) ? readJson<IdsFile>(idsPath) : { ids: [], queries: {} };
-const ids = new Set(state.ids);
+// A persistent profile keeps the site's cookies between runs, like a returning visitor.
+const context = await chromium.launchPersistentContext(join(outDir, 'browser-profile'), {
+  channel: args.channel,
+  headless: false,
+  viewport: { width: 1280, height: 900 },
+});
 
-await collectIds();
-await fetchInfos();
-
-// ─── Phase 1: ids ─────────────────────────────────────────────────────────────
-
-async function collectIds(): Promise<void> {
-  const baseline = await runQuery('all', {});
-
-  if (args.by !== 'keywords') {
-    await assertCategoryFilterWorks(baseline);
-    for (const category of categories)
-      await runQuery(`cat:${category.id}`, { categoryId: category.id });
+try {
+  const page = context.pages()[0] ?? (await context.newPage());
+  for (const keyword of keywords) {
+    if (state.keywords[keyword]) continue;
+    const result = await crawlKeyword(page, keyword);
+    if (!result) continue;
+    state.keywords[keyword] = result;
+    writeFileSync(statePath, JSON.stringify(state, null, 2));
   }
-
-  if (args.by !== 'categories') {
-    for (const keyword of keywords) await runQuery(`kw:${keyword}`, { keyword });
-  }
-
-  if (args['split-saturated'] && args.by !== 'keywords') {
-    for (const category of categories) {
-      const result = state.queries[`cat:${category.id}`];
-      if (!result || result.total <= result.returned) continue;
-      for (const keyword of keywords) {
-        await runQuery(`cat:${category.id}|kw:${keyword}`, { categoryId: category.id, keyword });
-      }
-    }
-  }
-
-  const saturated = Object.entries(state.queries).filter(([, r]) => r.total > r.returned);
-  console.log(
-    `[ids] ${ids.size} unique restaurant ids from ${Object.keys(state.queries).length} queries`,
-  );
-  console.log(`[ids] ${saturated.length} saturated queries (more matches than returned)`);
+  console.log(`[crawl] done: ${recorded.size} restaurants in ${infosPath}`);
+} finally {
+  await context.close();
 }
 
-/** Runs one search unless it already ran in an earlier session; returns its ids. */
-async function runQuery(key: string, query: SearchQuery): Promise<number[]> {
-  if (state.queries[key] && key !== 'all') return [];
-
-  const result = await client.search(query);
-  for (const id of result.restaurantIds) ids.add(id);
-  state.queries[key] = { returned: result.restaurantIds.length, total: result.totalItems };
-  saveIds();
-  console.log(
-    `[ids] ${key}: ${result.restaurantIds.length}/${result.totalItems} (total ${ids.size})`,
-  );
-  return result.restaurantIds;
-}
+// ─── Crawl ────────────────────────────────────────────────────────────────────
 
 /**
- * The category ids come from get_statistics_by_city_category; whether search_global filters on
- * them is not documented. If the first categories return exactly the unfiltered list, the
- * filter is being ignored and category mode would only repeat the baseline.
+ * Crawls one keyword. Returns null when the site sent no search response at all (e.g. a
+ * verification page), so the keyword is not marked done and the next run retries it.
  */
-async function assertCategoryFilterWorks(baseline: number[]): Promise<void> {
-  const probe = categories.slice(0, 3);
-  // Already probed in an earlier session.
-  if (probe.every((category) => state.queries[`cat:${category.id}`])) return;
+async function crawlKeyword(page: Page, keyword: string): Promise<KeywordResult | null> {
+  const result: KeywordResult = { total: 0, pages: 0, seen: 0 };
+  let searched = false;
 
-  let sameAsBaseline = 0;
-  for (const category of probe) {
-    const categoryIds = await runQuery(`cat:${category.id}`, { categoryId: category.id });
-    if (sameIds(categoryIds, baseline)) sameAsBaseline++;
+  // Response bodies are read asynchronously; collect them so none is lost when the keyword ends.
+  const pending = new Set<Promise<void>>();
+  const onResponse = (response: Response) => {
+    const task = recordResponse(response, result, () => (searched = true))
+      .catch((error: unknown) => {
+        console.error(`[crawl] unreadable response from ${response.url()}`, error);
+      })
+      .finally(() => pending.delete(task));
+    pending.add(task);
+  };
+  page.on('response', onResponse);
+
+  let firstPageLoaded: boolean;
+  try {
+    const firstPage = waitForInfos(page);
+    await page.goto(`${HCM_SEARCH_URL}?q=${encodeURIComponent(keyword)}`);
+    firstPageLoaded = await firstPage;
+    if (firstPageLoaded) result.pages = 1;
+
+    while (firstPageLoaded && result.pages < maxPages) {
+      await page.waitForTimeout(delayMs);
+      const nextPage = waitForInfos(page);
+      if (!(await clickPageNumber(page, result.pages + 1))) break;
+      if (!(await nextPage)) break;
+      result.pages++;
+    }
+  } finally {
+    page.off('response', onResponse);
+    await Promise.all(pending);
   }
-  if (sameAsBaseline === probe.length) {
-    throw new Error(
-      'search_global ignores the category filter (results equal the unfiltered list). ' +
-        'Re-run with --by keywords.',
-    );
+
+  if (!firstPageLoaded && !(searched && result.total === 0)) {
+    console.warn(`[crawl] "${keyword}": no response from the site – not marked done, retry later`);
+    return null;
   }
+  console.log(
+    `[crawl] "${keyword}": ${result.pages} pages, ${result.seen} shown of ${result.total} ` +
+      `(total ${recorded.size})`,
+  );
+  return result;
 }
 
-// ─── Phase 2: infos ───────────────────────────────────────────────────────────
+/** Resolves true when the site receives its next get_infos response, false on timeout. */
+function waitForInfos(page: Page): Promise<boolean> {
+  return page
+    .waitForResponse((r) => r.url().includes('/api/delivery/get_infos') && r.ok(), {
+      timeout: RESPONSE_TIMEOUT_MS,
+    })
+    .then(
+      () => true,
+      () => false,
+    );
+}
 
-async function fetchInfos(): Promise<void> {
-  const fetched = new Set<number>();
-  if (existsSync(infosPath)) {
-    for (const line of readFileSync(infosPath, 'utf8').split('\n')) {
-      if (line) fetched.add((JSON.parse(line) as { restaurant_id: number }).restaurant_id);
+async function recordResponse(
+  response: Response,
+  result: KeywordResult,
+  onSearch: () => void,
+): Promise<void> {
+  const url = response.url();
+  if (!response.ok() || response.request().method() !== 'POST') return;
+
+  if (url.includes('/api/delivery/search_global')) {
+    const body = (await response.json()) as { reply?: { search_result?: SearchGroup[] } };
+    const food = body.reply?.search_result?.find((g) => g.foody_service === FOOD_SERVICE_ID);
+    result.total = food?.total_items ?? 0;
+    onSearch();
+    return;
+  }
+
+  if (url.includes('/api/delivery/get_infos')) {
+    const body = (await response.json()) as { reply?: { delivery_infos?: DeliveryInfo[] } };
+    const infos = body.reply?.delivery_infos ?? [];
+    result.seen += infos.length;
+    const fresh = infos.filter((info) => !recorded.has(info.restaurant_id));
+    for (const info of fresh) recorded.add(info.restaurant_id);
+    if (fresh.length > 0) {
+      appendFileSync(infosPath, fresh.map((info) => JSON.stringify(info) + '\n').join(''));
     }
   }
+}
 
-  const pending = [...ids].filter((id) => !fetched.has(id));
-  const batchSize = Number(args.batch);
-  console.log(`[infos] ${fetched.size} already fetched, ${pending.length} to go`);
+/** Clicks the pagination entry `pageNumber`; false when it is not shown (last page reached). */
+async function clickPageNumber(page: Page, pageNumber: number): Promise<boolean> {
+  const handle = await page.evaluateHandle(findPageEntry, pageNumber);
 
-  for (let i = 0; i < pending.length; i += batchSize) {
-    const batch = pending.slice(i, i + batchSize);
-    const infos = await client.getInfos(batch);
-    appendFileSync(infosPath, infos.map((info) => JSON.stringify(info) + '\n').join(''));
-    console.log(`[infos] ${Math.min(i + batchSize, pending.length)}/${pending.length}`);
+  const element = handle.asElement();
+  if (!element) return false;
+  await element.scrollIntoViewIfNeeded();
+  await element.click();
+  return true;
+}
+
+function loadRecordedIds(): Set<number> {
+  const ids = new Set<number>();
+  if (!existsSync(infosPath)) return ids;
+  for (const line of readFileSync(infosPath, 'utf8').split('\n')) {
+    if (line) ids.add((JSON.parse(line) as { restaurant_id: number }).restaurant_id);
   }
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function saveIds(): void {
-  state.ids = [...ids];
-  writeFileSync(idsPath, JSON.stringify(state, null, 2));
-}
-
-function sameIds(a: number[], b: number[]): boolean {
-  return a.length === b.length && a.every((id, i) => id === b[i]);
-}
-
-function readJson<T>(path: string): T {
-  return JSON.parse(readFileSync(path, 'utf8')) as T;
+  return ids;
 }

@@ -1,0 +1,10 @@
+{
+  // Offline tooling: the crawler runs code inside the browser page, so DOM types are needed
+  // here – and kept out of the server's compilation.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM"],
+    "rootDir": ".."
+  },
+  "include": ["."]
+}
