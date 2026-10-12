@@ -1,0 +1,70 @@
+name: AI attribution
+
+# Keeps coding-assistant attribution out of the repository:
+# - removes assistant footers from PR descriptions and PR comments as soon as they are posted;
+# - fails the PR when a commit carries an assistant Co-authored-by trailer or author, since a
+#   squash merge would copy it into dev and list the assistant as a contributor.
+# Edits made with GITHUB_TOKEN do not trigger workflows again, so there is no loop.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  strip-footers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { stripFooters } = require('./.github/scripts/ai-attribution.cjs');
+            const { owner, repo } = context.repo;
+            if (context.eventName === 'pull_request') {
+              const pr = context.payload.pull_request;
+              const body = stripFooters(pr.body);
+              if (body !== pr.body) {
+                await github.rest.pulls.update({ owner, repo, pull_number: pr.number, body });
+                core.info(`Removed assistant footer from PR #${pr.number}`);
+              }
+            } else if (context.payload.issue.pull_request) {
+              const comment = context.payload.comment;
+              const body = stripFooters(comment.body);
+              if (body !== comment.body) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: comment.id, body });
+                core.info(`Removed assistant footer from comment ${comment.id}`);
+              }
+            }
+
+  check-commits:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { attributedCommits } = require('./.github/scripts/ai-attribution.cjs');
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              ...context.repo,
+              pull_number: context.payload.pull_request.number,
+            });
+            const flagged = attributedCommits(commits);
+            if (flagged.length > 0) {
+              const list = flagged.map((c) => `${c.sha.slice(0, 7)} ${c.commit.message.split('\n')[0]}`);
+              core.setFailed(
+                'These commits credit a coding assistant (Co-authored-by trailer or author); ' +
+                  'reword them without it and force-push the branch:\n' + list.join('\n'),
+              );
+            }
