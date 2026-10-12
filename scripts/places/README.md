@@ -33,8 +33,10 @@ npx tsx scripts/places/fetch-osm.ts
 npx tsx scripts/places/build-catalog.ts
 ```
 
-A keyword whose page never answered (blocked or verification page) is not marked done, so the
-next run retries it. More keywords in `keywords.vi.json` reach more restaurants.
+A search returns at most ~200 restaurants, so the keyword queue grows by itself: it starts with
+`keywords.vi.json`, then adds the street of every crawled address (`streets.ts`). Limit a run
+with `--max-keywords 200` and run again later to continue. A keyword whose page never answered
+(blocked or verification page) is not marked done, so the next run retries it.
 
 Without network access, the 200 records saved in the "Shopee-Foody APIs" Postman collection can
 stand in for step 1:
@@ -55,4 +57,5 @@ npx tsx scripts/places/build-catalog.ts
 | `build-catalog.ts`    | Normalize, de-duplicate, add OSM tags → `out/places.hcm.json`           |
 | `extract-postman.ts`  | Saved `get_infos` responses of a Postman collection → `out/infos.jsonl` |
 | `catalog.ts`          | Pure transforms (unit-tested in `catalog.test.ts`)                      |
-| `keywords.vi.json`    | Search keywords; each one is crawled through all its result pages       |
+| `keywords.vi.json`    | Seed keywords; the queue then grows with streets from crawled addresses |
+| `streets.ts`          | Street of an address, used as the next keywords (`streets.test.ts`)     |

@@ -6,10 +6,14 @@
  * for each keyword it opens the search page and clicks through the numbered pages, and records
  * every `get_infos` response the site receives (one entry per restaurant shown).
  *
+ * A search returns at most ~200 restaurants, so keywords must be many and varied. The queue
+ * starts with keywords.vi.json, then grows with the street of every crawled address (see
+ * streets.ts): new restaurants bring new streets until no street is left.
+ *
  * Resumable: finished keywords and restaurants already in infos.jsonl are skipped.
  *
- *   npx tsx scripts/places/crawl-shopeefood.ts [--delay 1500] [--max-pages 50]
- *     [--channel chrome] [--out scripts/places/out]
+ *   npx tsx scripts/places/crawl-shopeefood.ts [--max-keywords N] [--delay 1500]
+ *     [--max-pages 50] [--channel chrome] [--out scripts/places/out]
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,6 +23,7 @@ import { chromium, type Page, type Response } from 'playwright';
 
 import { findPageEntry } from './pagination.js';
 import { HCM_SEARCH_URL, type DeliveryInfo, type SearchGroup } from './shopeefood.js';
+import { extractStreet } from './streets.js';
 
 interface KeywordResult {
   /** Matches search_global reported for the food service. */
@@ -38,6 +43,7 @@ const RESPONSE_TIMEOUT_MS = 15_000;
 
 const { values: args } = parseArgs({
   options: {
+    'max-keywords': { type: 'string', default: 'Infinity' },
     delay: { type: 'string', default: '1500' },
     'max-pages': { type: 'string', default: '50' },
     channel: { type: 'string', default: 'chrome' },
@@ -45,6 +51,7 @@ const { values: args } = parseArgs({
   },
 });
 
+const maxKeywords = Number(args['max-keywords']);
 const delayMs = Number(args.delay);
 const maxPages = Number(args['max-pages']);
 const outDir = args.out;
@@ -52,13 +59,23 @@ const infosPath = join(outDir, 'infos.jsonl');
 const statePath = join(outDir, 'crawl-state.json');
 mkdirSync(outDir, { recursive: true });
 
-const keywords = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'keywords.vi.json'), 'utf8'),
-) as string[];
 const state: CrawlState = existsSync(statePath)
   ? (JSON.parse(readFileSync(statePath, 'utf8')) as CrawlState)
   : { keywords: {} };
-const recorded = loadRecordedIds();
+const recorded = new Set<number>();
+// Seed keywords first, then streets in the order they are discovered; grows while crawling.
+const queue: string[] = [];
+const queued = new Set<string>();
+
+const seeds = JSON.parse(
+  readFileSync(join(import.meta.dirname, 'keywords.vi.json'), 'utf8'),
+) as string[];
+seeds.forEach(enqueue);
+if (existsSync(infosPath)) {
+  for (const line of readFileSync(infosPath, 'utf8').split('\n')) {
+    if (line) remember(JSON.parse(line) as DeliveryInfo);
+  }
+}
 
 // A persistent profile keeps the site's cookies between runs, like a returning visitor.
 const context = await chromium.launchPersistentContext(join(outDir, 'browser-profile'), {
@@ -69,14 +86,18 @@ const context = await chromium.launchPersistentContext(join(outDir, 'browser-pro
 
 try {
   const page = context.pages()[0] ?? (await context.newPage());
-  for (const keyword of keywords) {
+  let crawled = 0;
+  for (let i = 0; i < queue.length && crawled < maxKeywords; i++) {
+    const keyword = queue[i]!;
     if (state.keywords[keyword]) continue;
+    crawled++;
     const result = await crawlKeyword(page, keyword);
     if (!result) continue;
     state.keywords[keyword] = result;
     writeFileSync(statePath, JSON.stringify(state, null, 2));
   }
-  console.log(`[crawl] done: ${recorded.size} restaurants in ${infosPath}`);
+  const left = queue.filter((keyword) => !state.keywords[keyword]).length;
+  console.log(`[crawl] ${recorded.size} restaurants in ${infosPath}; ${left} keywords left`);
 } finally {
   await context.close();
 }
@@ -166,7 +187,7 @@ async function recordResponse(
     const infos = body.reply?.delivery_infos ?? [];
     result.seen += infos.length;
     const fresh = infos.filter((info) => !recorded.has(info.restaurant_id));
-    for (const info of fresh) recorded.add(info.restaurant_id);
+    fresh.forEach(remember);
     if (fresh.length > 0) {
       appendFileSync(infosPath, fresh.map((info) => JSON.stringify(info) + '\n').join(''));
     }
@@ -184,11 +205,15 @@ async function clickPageNumber(page: Page, pageNumber: number): Promise<boolean>
   return true;
 }
 
-function loadRecordedIds(): Set<number> {
-  const ids = new Set<number>();
-  if (!existsSync(infosPath)) return ids;
-  for (const line of readFileSync(infosPath, 'utf8').split('\n')) {
-    if (line) ids.add((JSON.parse(line) as { restaurant_id: number }).restaurant_id);
-  }
-  return ids;
+/** Marks a restaurant as recorded and queues the street of its address. */
+function remember(info: DeliveryInfo): void {
+  recorded.add(info.restaurant_id);
+  const street = extractStreet(info.address);
+  if (street) enqueue(street);
+}
+
+function enqueue(keyword: string): void {
+  if (queued.has(keyword)) return;
+  queued.add(keyword);
+  queue.push(keyword);
 }
