@@ -11,6 +11,8 @@ This document is the agreement between Frontend, Backend and QA. FE mocks agains
 
 **Rule:** a PR that changes a request/response shape, an error code or a socket event must update this file in the same PR and tell the FE.
 
+**EPIC 2** (context collection, criteria, Master Deck) is in [`api-contract-epic2.md`](api-contract-epic2.md); it builds on the conventions, errors and socket handshake defined here.
+
 ### Implementation status
 
 Every endpoint and event below carries one of these marks, so FE and QA know what they can already call:
