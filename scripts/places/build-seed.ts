@@ -2,13 +2,17 @@
  * Picks about 150 places around the five preset reference points from the crawled ShopeeFood
  * records and writes the draft seed the team curates (docs/place-data-decision.md §3, §7).
  *
- *   npx tsx scripts/places/build-seed.ts [--infos out/infos.jsonl] [--out out/places.seed.draft.json]
+ *   npx tsx scripts/places/build-seed.ts [--infos out/infos.jsonl] [--menus out/menus.jsonl]
+ *     [--out out/places.seed.draft.json]
+ *
+ * With --menus (crawl-menus.ts output) the price level and menu preview are filled from the menus.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { distanceM, toCatalogPlace } from './catalog.js';
+import { applyMenu, type DishGroup } from './menu.js';
 import {
   selectSeed,
   toSeedDrafts,
@@ -23,6 +27,7 @@ const outDir = join(import.meta.dirname, 'out');
 const { values: args } = parseArgs({
   options: {
     infos: { type: 'string', default: join(outDir, 'infos.jsonl') },
+    menus: { type: 'string', default: join(outDir, 'menus.jsonl') },
     out: { type: 'string', default: join(outDir, 'places.seed.draft.json') },
   },
 });
@@ -66,7 +71,18 @@ const places = readFileSync(args.infos, 'utf8')
   .map((line) => toCatalogPlace(JSON.parse(line) as DeliveryInfo))
   .filter((place) => place !== null);
 
-const drafts = toSeedDrafts(selectSeed(places, plans));
+const menus = new Map<string, DishGroup[]>();
+if (existsSync(args.menus)) {
+  for (const line of readFileSync(args.menus, 'utf8').split('\n').filter(Boolean)) {
+    const { sourceId, menu } = JSON.parse(line) as { sourceId: string; menu: DishGroup[] };
+    menus.set(sourceId, menu);
+  }
+}
+
+const drafts = toSeedDrafts(selectSeed(places, plans)).map((draft) => {
+  const menu = menus.get(draft.source.id);
+  return menu ? applyMenu(draft, menu) : draft;
+});
 writeFileSync(args.out, JSON.stringify(drafts, null, 2) + '\n');
 
 report(drafts);

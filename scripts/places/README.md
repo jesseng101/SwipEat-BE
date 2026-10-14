@@ -34,6 +34,12 @@ npx tsx scripts/places/build-catalog.ts
 
 # 4. Seed draft for the team to curate → out/places.seed.draft.json
 npx tsx scripts/places/build-seed.ts
+
+# 5. Menus of the draft places → out/menus.jsonl (try --limit 3 first), then rebuild the draft:
+#    it now fills priceLevel and menuPreview from the menus
+npx tsx scripts/places/crawl-menus.ts --limit 3
+npx tsx scripts/places/crawl-menus.ts
+npx tsx scripts/places/build-seed.ts
 ```
 
 The catalog is the whole city. The seed draft is the ~150 places EPIC 2 uses
@@ -41,7 +47,9 @@ The catalog is the whole city. The seed draft is the ~150 places EPIC 2 uses
 points (`presets.json`, same values as the FE presets), spread over distance bands and cuisines,
 at most two branches per chain, and maps them to the normalized `Place` shape. ShopeeFood no
 longer returns prices, photos may not be hot-linked and allergen data exists nowhere, so every
-draft place lists what the team still has to fill in its `todo`.
+draft place lists what the team still has to fill in its `todo`. The menu step (5) gives the price
+level (typical main dish: under 60,000đ BUDGET, up to 150,000đ MODERATE, above PREMIUM) and a
+menu preview; photos and allergens stay manual.
 
 A search returns at most ~200 restaurants, so the keyword queue grows by itself: it starts with
 `keywords.vi.json`, then adds the street of every crawled address (`streets.ts`). Limit a run
