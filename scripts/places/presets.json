@@ -1,0 +1,37 @@
+[
+  {
+    "id": "hcmut-1",
+    "code": "hcmut1",
+    "label": "HCMUT Campus 1 – 268 Lý Thường Kiệt",
+    "lat": 10.7733495,
+    "lng": 106.6596319
+  },
+  {
+    "id": "hcmut-2",
+    "code": "hcmut2",
+    "label": "HCMUT Campus 2 – Dĩ An",
+    "lat": 10.8797358,
+    "lng": 106.8061911
+  },
+  {
+    "id": "ktx-a",
+    "code": "ktxa",
+    "label": "KTX Khu A – ĐHQG TP.HCM",
+    "lat": 10.8797952,
+    "lng": 106.8085906
+  },
+  {
+    "id": "ktx-b",
+    "code": "ktxb",
+    "label": "KTX Khu B – ĐHQG TP.HCM",
+    "lat": 10.8836771,
+    "lng": 106.7811436
+  },
+  {
+    "id": "student-cultural-house",
+    "code": "nvhsv",
+    "label": "Nhà Văn hóa Sinh viên – ĐHQG TP.HCM",
+    "lat": 10.8752507,
+    "lng": 106.8005292
+  }
+]

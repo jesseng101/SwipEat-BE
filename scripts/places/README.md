@@ -31,7 +31,17 @@ npx tsx scripts/places/fetch-osm.ts
 
 # 3. Catalog → out/places.hcm.json
 npx tsx scripts/places/build-catalog.ts
+
+# 4. Seed draft for the team to curate → out/places.seed.draft.json
+npx tsx scripts/places/build-seed.ts
 ```
+
+The catalog is the whole city. The seed draft is the ~150 places EPIC 2 uses
+(`docs/place-data-decision.md`): `build-seed.ts` picks them around the five preset reference
+points (`presets.json`, same values as the FE presets), spread over distance bands and cuisines,
+at most two branches per chain, and maps them to the normalized `Place` shape. ShopeeFood no
+longer returns prices, photos may not be hot-linked and allergen data exists nowhere, so every
+draft place lists what the team still has to fill in its `todo`.
 
 A search returns at most ~200 restaurants, so the keyword queue grows by itself: it starts with
 `keywords.vi.json`, then adds the street of every crawled address (`streets.ts`). Limit a run
@@ -48,14 +58,16 @@ npx tsx scripts/places/build-catalog.ts
 
 ## Files
 
-| File                  | Purpose                                                                 |
-| --------------------- | ----------------------------------------------------------------------- |
-| `shopeefood.ts`       | Shapes of the `search_global` / `get_infos` responses                   |
-| `crawl-shopeefood.ts` | Browser crawl (Playwright) → `out/infos.jsonl`, `out/crawl-state.json`  |
-| `pagination.ts`       | Finds the numbered page entry inside the page                           |
-| `fetch-osm.ts`        | OSM eateries with `diet:*` tags → `out/osm.json`                        |
-| `build-catalog.ts`    | Normalize, de-duplicate, add OSM tags → `out/places.hcm.json`           |
-| `extract-postman.ts`  | Saved `get_infos` responses of a Postman collection → `out/infos.jsonl` |
-| `catalog.ts`          | Pure transforms (unit-tested in `catalog.test.ts`)                      |
-| `keywords.vi.json`    | Seed keywords; the queue then grows with streets from crawled addresses |
-| `streets.ts`          | Street of an address, used as the next keywords (`streets.test.ts`)     |
+| File                  | Purpose                                                                       |
+| --------------------- | ----------------------------------------------------------------------------- |
+| `shopeefood.ts`       | Shapes of the `search_global` / `get_infos` responses                         |
+| `crawl-shopeefood.ts` | Browser crawl (Playwright) → `out/infos.jsonl`, `out/crawl-state.json`        |
+| `pagination.ts`       | Finds the numbered page entry inside the page                                 |
+| `fetch-osm.ts`        | OSM eateries with `diet:*` tags → `out/osm.json`                              |
+| `build-catalog.ts`    | Normalize, de-duplicate, add OSM tags → `out/places.hcm.json`                 |
+| `extract-postman.ts`  | Saved `get_infos` responses of a Postman collection → `out/infos.jsonl`       |
+| `catalog.ts`          | Pure transforms (unit-tested in `catalog.test.ts`)                            |
+| `seed.ts`             | Cuisine mapping and place selection (`seed.test.ts`); `build-seed.ts` runs it |
+| `presets.json`        | The five preset reference points of the FE                                    |
+| `keywords.vi.json`    | Seed keywords; the queue then grows with streets from crawled addresses       |
+| `streets.ts`          | Street of an address, used as the next keywords (`streets.test.ts`)           |
