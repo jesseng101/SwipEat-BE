@@ -1,0 +1,227 @@
+import { describe, expect, it } from 'vitest';
+
+import type { MasterDeckDto, RoundPhase } from '../context/context.types.js';
+import { buildSeedPlaces } from '../place/place.seed-data.js';
+
+const SEED_PLACES = buildSeedPlaces();
+import type { EngineCriteria } from './deck.engine.js';
+import {
+  generateDeck,
+  type DeckNotifier,
+  type DeckStore,
+  type DeckTx,
+  type RoomState,
+  type RoundParticipant,
+  type RoundState,
+} from './deck.service.js';
+
+const OPEN: EngineCriteria = {
+  radiusKm: 15,
+  budget: 'NO_PREFERENCE',
+  cuisines: ['NO_PREFERENCE'],
+  dietary: [],
+  allergies: [],
+};
+const NOW = new Date('2026-10-19T10:00:00Z');
+
+function person(id: string, over: Partial<RoundParticipant> = {}): RoundParticipant {
+  return {
+    participantId: id,
+    role: id === 'h' ? 'HOST' : 'GUEST',
+    excluded: false,
+    submitted: OPEN,
+    criteriaVersion: 1,
+    ...over,
+  };
+}
+
+/** In-memory store with a real FIFO mutex, so concurrent calls behave like a row lock. */
+class MemoryStore implements DeckStore {
+  round: RoundState;
+  room: RoomState;
+  candidates = SEED_PLACES;
+  failCandidates = false;
+  private tail: Promise<unknown> = Promise.resolve();
+  constructor(participants: RoundParticipant[], phase: RoundPhase = 'COLLECTING') {
+    this.round = {
+      roundNo: 1,
+      phase,
+      excludedPlaceIds: [],
+      lastNoMatchFingerprint: null,
+      participants,
+      deck: null,
+    };
+    this.room = {
+      status: 'ACTIVE',
+      expiresAt: new Date('2099-01-01T00:00:00Z'),
+      referencePoint: { latitude: 10.7721, longitude: 106.6602 },
+    };
+  }
+  withRoomLock<T>(_code: string, fn: (tx: DeckTx) => Promise<T>): Promise<T> {
+    const run = this.tail.then(() => fn(this.tx()));
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+  async loadCandidates() {
+    await Promise.resolve();
+    if (this.failCandidates) throw new Error('db down');
+    return this.candidates;
+  }
+  private tx(): DeckTx {
+    return {
+      room: async () => this.room,
+      round: async () => structuredClone(this.round),
+      excludeParticipants: async (ids) => {
+        for (const p of this.round.participants)
+          if (ids.includes(p.participantId)) p.excluded = true;
+      },
+      setPhase: async (phase) => {
+        this.round.phase = phase;
+      },
+      saveDeck: async (deck: MasterDeckDto) => {
+        if (this.round.deck) throw new Error('UNIQUE(roundId)');
+        this.round.deck = deck;
+      },
+      saveNoMatch: async (fp) => {
+        this.round.lastNoMatchFingerprint = fp;
+      },
+    };
+  }
+}
+
+function notifier() {
+  const events: string[] = [];
+  const n: DeckNotifier = {
+    generating: () => events.push('generating'),
+    ready: (_d, ids) => events.push(`ready:${ids.length}`),
+    noMatch: () => events.push('no-match'),
+    failed: () => events.push('failed'),
+  };
+  return { n, events };
+}
+
+const four = () => [person('h'), person('a'), person('b'), person('c')];
+const code = async (p: Promise<unknown>) =>
+  p.then(
+    () => 'OK',
+    (e: { code?: string }) => e.code ?? 'ERR',
+  );
+
+describe('generateDeck (T08)', () => {
+  it('creates a deck for everyone submitted and notifies only round participants', async () => {
+    const store = new MemoryStore(four());
+    const { n, events } = notifier();
+    const res = await generateDeck({ store, notifier: n, now: () => NOW }, 'ABC123', 'h');
+    expect(res.created).toBe(true);
+    expect(res.deck.size).toBeGreaterThan(0);
+    expect(res.deck.size).toBeLessThanOrEqual(20);
+    expect(store.round.phase).toBe('DECK_READY');
+    expect(events).toEqual(['generating', 'ready:4']);
+  });
+
+  it('refuses a guest before anything else', async () => {
+    const store = new MemoryStore(four());
+    const { n } = notifier();
+    expect(await code(generateDeck({ store, notifier: n }, 'ABC123', 'a'))).toBe('NOT_HOST');
+  });
+
+  it('requires confirmation, then excludes pending participants permanently', async () => {
+    const store = new MemoryStore([...four(), person('d', { submitted: null })]);
+    const { n } = notifier();
+    expect(await code(generateDeck({ store, notifier: n }, 'ABC123', 'h'))).toBe(
+      'CONFIRMATION_REQUIRED',
+    );
+    const res = await generateDeck({ store, notifier: n }, 'ABC123', 'h', {
+      proceedWithSubmittedOnly: true,
+    });
+    expect(res.created).toBe(true);
+    expect(store.round.participants.find((p) => p.participantId === 'd')?.excluded).toBe(true);
+  });
+
+  it('enforces the minimums', async () => {
+    const few = new MemoryStore([person('h'), person('a')]);
+    const { n } = notifier();
+    expect(await code(generateDeck({ store: few, notifier: n }, 'X', 'h'))).toBe(
+      'NOT_ENOUGH_PARTICIPANTS',
+    );
+    const unsubmitted = new MemoryStore([
+      person('h'),
+      person('a'),
+      person('b', { submitted: null }),
+    ]);
+    expect(await code(generateDeck({ store: unsubmitted, notifier: n }, 'X', 'h'))).toBe(
+      'NOT_ENOUGH_SUBMISSIONS',
+    );
+  });
+
+  it('returns the existing deck with created=false when already DECK_READY', async () => {
+    const store = new MemoryStore(four());
+    const { n, events } = notifier();
+    const first = await generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h');
+    const again = await generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h');
+    expect(again.created).toBe(false);
+    expect(again.deck).toEqual(first.deck);
+    expect(events).toEqual(['generating', 'ready:4']);
+  });
+
+  it('two concurrent generates produce exactly one deck (BR-21)', async () => {
+    const store = new MemoryStore(four());
+    const { n, events } = notifier();
+    const results = await Promise.all([
+      code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h')),
+      code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h')),
+    ]);
+    expect(results).toContain('OK');
+    for (const r of results) expect(['OK', 'GENERATION_IN_PROGRESS']).toContain(r);
+    expect(events.filter((e) => e === 'generating')).toHaveLength(1);
+    expect(events.filter((e) => e.startsWith('ready'))).toHaveLength(1);
+  });
+
+  it('no match saves no deck, blocks an identical retry, and allows it after an edit', async () => {
+    const store = new MemoryStore(four());
+    store.candidates = [];
+    const { n, events } = notifier();
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('NO_MATCHING_PLACES');
+    expect(store.round.phase).toBe('NO_MATCH');
+    expect(store.round.deck).toBeNull();
+    expect(events).toEqual(['generating', 'no-match']);
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('CRITERIA_UNCHANGED');
+
+    // someone edits and resubmits: round reopens, version changes
+    store.round.phase = 'COLLECTING';
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('CRITERIA_UNCHANGED');
+    store.round.participants[1]!.criteriaVersion = 2;
+    store.candidates = SEED_PLACES;
+    expect(await code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h'))).toBe('OK');
+  });
+
+  it('a technical failure rolls back to COLLECTING and keeps exclusions', async () => {
+    const store = new MemoryStore([...four(), person('d', { submitted: null })]);
+    store.failCandidates = true;
+    const { n, events } = notifier();
+    const err = await code(
+      generateDeck({ store, notifier: n }, 'X', 'h', { proceedWithSubmittedOnly: true }),
+    );
+    expect(err).toBe('GENERATION_FAILED');
+    expect(store.round.phase).toBe('COLLECTING');
+    expect(store.round.deck).toBeNull();
+    expect(store.round.participants.find((p) => p.participantId === 'd')?.excluded).toBe(true);
+    expect(events).toEqual(['generating', 'failed']);
+    store.failCandidates = false;
+    expect(await code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h'))).toBe('OK');
+  });
+
+  it('room expiry mid generation gives 410 and no deck', async () => {
+    const store = new MemoryStore(four());
+    const { n } = notifier();
+    const original = store.loadCandidates.bind(store);
+    store.loadCandidates = async () => {
+      store.room.expiresAt = new Date('2000-01-01T00:00:00Z');
+      return original();
+    };
+    expect(await code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h'))).toBe(
+      'ROOM_EXPIRED',
+    );
+    expect(store.round.deck).toBeNull();
+  });
+});

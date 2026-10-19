@@ -1,0 +1,113 @@
+// src/modules/context/context.state.ts
+// T09 – pure builders for ContextStatusDto and ContextStateDto (contract sections 3 and 6.9) and the
+// room-termination guard. The route and the Prisma loader are added with the T02 tables.
+
+import { roomClosed, roomExpired } from '../../common/errors.js';
+import { MIN_ROUND_PARTICIPANTS, MIN_SUBMISSIONS_TO_GENERATE } from '../../config/constants.js';
+import type {
+  BlockingReason,
+  ContextStateDto,
+  ContextStatusDto,
+  CriteriaStatus,
+  MasterDeckDto,
+  MyCriteriaDto,
+  RoundDto,
+  RoundParticipantStatusDto,
+  WaitingReason,
+} from './context.types.js';
+
+export interface StateParticipant {
+  participantId: string;
+  nickname: string;
+  role: 'HOST' | 'GUEST';
+  joinedAt: Date;
+  connectionStatus: 'CONNECTED' | 'GRACE_PERIOD';
+  inRound: boolean;
+  waitingReason: WaitingReason | null;
+  criteriaStatus: CriteriaStatus;
+}
+
+export interface StateRound extends RoundDto {
+  /** True when the last submission set already produced a no match */
+  noMatchUnchanged: boolean;
+}
+
+/** EPIC 1 `assertRoomAvailable` semantics: closed first, then expired (also by `expiresAt`). */
+export function assertRoomAvailable(
+  room: { status: 'ACTIVE' | 'CLOSED' | 'EXPIRED'; expiresAt: Date },
+  now: Date,
+): void {
+  if (room.status === 'CLOSED') throw roomClosed();
+  if (room.status === 'EXPIRED' || room.expiresAt.getTime() <= now.getTime()) throw roomExpired();
+}
+
+export function buildContextStatus(
+  round: StateRound,
+  participants: readonly StateParticipant[],
+): ContextStatusDto {
+  const inRound = participants
+    .filter((p) => p.inRound)
+    .sort((a, b) => {
+      if (a.role !== b.role) return a.role === 'HOST' ? -1 : 1;
+      return a.joinedAt.getTime() - b.joinedAt.getTime();
+    });
+  const rows: RoundParticipantStatusDto[] = inRound.map((p) => ({
+    participantId: p.participantId,
+    nickname: p.nickname,
+    role: p.role,
+    criteriaStatus: p.criteriaStatus,
+    connectionStatus: p.connectionStatus,
+  }));
+  const submittedCount = rows.filter((r) => r.criteriaStatus === 'SUBMITTED').length;
+  const totalCount = rows.length;
+  const pendingCount = totalCount - submittedCount;
+
+  let blockingReason: BlockingReason | null = null;
+  if (totalCount < MIN_ROUND_PARTICIPANTS) blockingReason = 'TOO_FEW_PARTICIPANTS';
+  else if (submittedCount < MIN_SUBMISSIONS_TO_GENERATE) blockingReason = 'NOT_ENOUGH_SUBMISSIONS';
+  else if (round.noMatchUnchanged) blockingReason = 'NO_MATCH_UNCHANGED';
+
+  const collecting = round.phase === 'COLLECTING';
+  return {
+    round: { roundNo: round.roundNo, phase: round.phase, startedAt: round.startedAt },
+    participants: rows,
+    totalCount,
+    submittedCount,
+    pendingCount,
+    canGenerate: collecting && blockingReason === null,
+    requiresConfirmation: collecting && blockingReason === null && pendingCount > 0,
+    blockingReason,
+  };
+}
+
+/** No round: Lobby. Otherwise the caller's view; deck only for an in-round caller at DECK_READY. */
+export function buildContextState(input: {
+  round: StateRound | null;
+  me: StateParticipant;
+  participants: readonly StateParticipant[];
+  myCriteria: MyCriteriaDto | null;
+  deck: MasterDeckDto | null;
+}): ContextStateDto {
+  const { round, me, participants } = input;
+  const base = { participantId: me.participantId, role: me.role };
+  if (!round) {
+    return {
+      round: null,
+      me: { ...base, inRound: false, waitingReason: null },
+      status: null,
+      myCriteria: null,
+      deck: null,
+    };
+  }
+  return {
+    round: { roundNo: round.roundNo, phase: round.phase, startedAt: round.startedAt },
+    me: {
+      ...base,
+      inRound: me.inRound,
+      waitingReason: me.inRound ? null : (me.waitingReason ?? 'JOINED_DURING_ROUND'),
+    },
+    status: buildContextStatus(round, participants),
+    myCriteria: me.inRound ? input.myCriteria : null,
+    deck: me.inRound && round.phase === 'DECK_READY' ? input.deck : null,
+  };
+}
