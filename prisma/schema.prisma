@@ -85,3 +85,45 @@ model Participant {
   @@index([roomId, joinedAt])
   @@map("participants")
 }
+
+/// Price band per person (one main dish + drink): BUDGET < 60k VND, MODERATE 60–150k, PREMIUM > 150k.
+/// A place with an unknown price has NULL: it never earns a budget point and is never excluded.
+enum PriceLevel {
+  BUDGET
+  MODERATE
+  PREMIUM
+
+  @@map("price_level")
+}
+
+/// EPIC 2 candidate place catalog (docs/place-data-decision.md §5). Filled by the Prisma seed for
+/// the MVP (metadata_source = TEAM_SEED) and read through the PlaceProvider interface.
+/// Tag columns hold only codes listed in src/config/constants.ts; hard-constraint tags
+/// (dietary / allergen) list a value only when the source positively verified it.
+model Place {
+  /// Stable text id, e.g. "seed-hcmut1-001". Also the final ranking tie-break (BR-17).
+  id                        String      @id @map("place_id") @db.VarChar(64)
+  name                      String      @db.VarChar(120)
+  photoUrl                  String      @map("photo_url") @db.VarChar(500)
+  address                   String      @db.VarChar(255)
+  latitude                  Float
+  longitude                 Float
+  /// 1–3 Cuisine codes
+  cuisineTags               String[]    @map("cuisine_tags")
+  priceLevel                PriceLevel? @map("price_level")
+  /// 0.0–5.0, one decimal; NULL sorts after every rated place
+  rating                    Float?
+  menuPreview               String      @map("menu_preview") @db.VarChar(255)
+  menuUrl                   String?     @map("menu_url") @db.VarChar(500)
+  /// Verified Dietary codes (VEGETARIAN, VEGAN, HALAL, GLUTEN_FREE)
+  dietarySupportTags        String[]    @map("dietary_support_tags")
+  /// Allergy codes the place can verifiably serve a meal free of; missing = unknown = unsafe
+  allergenAccommodationTags String[]    @map("allergen_accommodation_tags")
+  /// Provenance, "TEAM_SEED" for the MVP
+  metadataSource            String      @default("TEAM_SEED") @map("metadata_source") @db.VarChar(32)
+  createdAt                 DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  /// Bounding-box pre-filter used by the PlaceProvider before the exact Haversine check
+  @@index([latitude, longitude])
+  @@map("places")
+}

@@ -3,6 +3,7 @@ import express, { type Express } from 'express';
 
 import { errorHandler, notFoundHandler } from './common/error-handler.js';
 import { env } from './config/env.js';
+import { contextRouter } from './modules/context/context.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { lobbyRouter } from './modules/lobby/lobby.routes.js';
 import { roomRouter } from './modules/room/room.routes.js';
@@ -21,6 +22,7 @@ export function createApp(): Express {
 
   const api = express.Router();
   api.use(healthRouter);
+  api.use(contextRouter);
   api.use(roomRouter);
   api.use(lobbyRouter);
   app.use('/api/v1', api);
