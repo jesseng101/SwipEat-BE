@@ -27,7 +27,6 @@ const NOW = new Date('2026-10-19T10:00:00Z');
 function person(id: string, over: Partial<RoundParticipant> = {}): RoundParticipant {
   return {
     participantId: id,
-    role: id === 'h' ? 'HOST' : 'GUEST',
     excluded: false,
     submitted: OPEN,
     criteriaVersion: 1,
@@ -41,6 +40,10 @@ class MemoryStore implements DeckStore {
   room: RoomState;
   candidates = SEED_PLACES;
   failCandidates = false;
+  /** Current room roles (never a snapshot of the round); default: 'h' is Host */
+  hostId = 'h';
+  lastArea: unknown = null;
+  extraMembers = new Set<string>();
   private tail: Promise<unknown> = Promise.resolve();
   constructor(participants: RoundParticipant[], phase: RoundPhase = 'COLLECTING') {
     this.round = {
@@ -62,7 +65,8 @@ class MemoryStore implements DeckStore {
     this.tail = run.catch(() => undefined);
     return run;
   }
-  async loadCandidates() {
+  async loadCandidates(area: unknown) {
+    this.lastArea = area;
     await Promise.resolve();
     if (this.failCandidates) throw new Error('db down');
     return this.candidates;
@@ -70,6 +74,11 @@ class MemoryStore implements DeckStore {
   private tx(): DeckTx {
     return {
       room: async () => this.room,
+      caller: async (id) => {
+        const inRound = this.round.participants.some((p) => p.participantId === id);
+        if (!inRound && !this.extraMembers.has(id)) return null;
+        return { role: id === this.hostId ? ('HOST' as const) : ('GUEST' as const), inRound };
+      },
       round: async () => structuredClone(this.round),
       excludeParticipants: async (ids) => {
         for (const p of this.round.participants)
@@ -113,10 +122,74 @@ describe('generateDeck (T08)', () => {
     const { n, events } = notifier();
     const res = await generateDeck({ store, notifier: n, now: () => NOW }, 'ABC123', 'h');
     expect(res.created).toBe(true);
-    expect(res.deck.size).toBeGreaterThan(0);
-    expect(res.deck.size).toBeLessThanOrEqual(20);
+    expect(res.deck!.size).toBeGreaterThan(0);
+    expect(res.deck!.size).toBeLessThanOrEqual(20);
     expect(store.round.phase).toBe('DECK_READY');
     expect(events).toEqual(['generating', 'ready:4']);
+  });
+
+  it('passes the smallest submitted radius as the search area', async () => {
+    const store = new MemoryStore([
+      person('h'),
+      person('a', { submitted: { ...OPEN, radiusKm: 3 } }),
+      person('b'),
+    ]);
+    const { n } = notifier();
+    await generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h');
+    expect(store.lastArea).toMatchObject({ radiusKm: 3 });
+  });
+
+  it('checks the room before the phase rows (410 beats 409 and the existing deck)', async () => {
+    const generating = new MemoryStore(four(), 'GENERATING');
+    generating.room.status = 'CLOSED';
+    const { n } = notifier();
+    expect(await code(generateDeck({ store: generating, notifier: n }, 'X', 'h'))).toBe(
+      'ROOM_CLOSED',
+    );
+    const ready = new MemoryStore(four(), 'DECK_READY');
+    ready.round.deck = { roundNo: 1 } as MasterDeckDto;
+    ready.room.status = 'EXPIRED';
+    expect(await code(generateDeck({ store: ready, notifier: n }, 'X', 'h'))).toBe('ROOM_EXPIRED');
+  });
+
+  it('reads the Host role from the room, so a transferred Host passes and the old one does not', async () => {
+    const store = new MemoryStore(four());
+    store.hostId = 'a';
+    const { n } = notifier();
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('NOT_HOST');
+    expect(await code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'a'))).toBe('OK');
+  });
+
+  it('gives a Host outside the round deck null, on create and on the existing deck', async () => {
+    const store = new MemoryStore([person('a'), person('b'), person('c'), person('d')]);
+    store.hostId = 'late';
+    store.extraMembers.add('late');
+    const { n } = notifier();
+    const created = await generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'late');
+    expect(created).toMatchObject({ created: true, deck: null });
+    const again = await generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'late');
+    expect(again).toMatchObject({ created: false, deck: null });
+  });
+
+  it('gives a Host excluded at Proceed deck null', async () => {
+    const store = new MemoryStore([
+      person('h', { submitted: null }),
+      person('a'),
+      person('b'),
+      person('c'),
+    ]);
+    const { n } = notifier();
+    const res = await generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h', {
+      proceedWithSubmittedOnly: true,
+    });
+    expect(res).toMatchObject({ created: true, deck: null });
+  });
+
+  it('checks the identical-no-match fingerprint before the minimums', async () => {
+    const store = new MemoryStore([person('h'), person('a')]);
+    store.round.lastNoMatchFingerprint = 'a:1|h:1';
+    const { n } = notifier();
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('CRITERIA_UNCHANGED');
   });
 
   it('refuses a guest before anything else', async () => {
@@ -215,9 +288,9 @@ describe('generateDeck (T08)', () => {
     const store = new MemoryStore(four());
     const { n } = notifier();
     const original = store.loadCandidates.bind(store);
-    store.loadCandidates = async () => {
+    store.loadCandidates = async (area) => {
       store.room.expiresAt = new Date('2000-01-01T00:00:00Z');
-      return original();
+      return original(area);
     };
     expect(await code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h'))).toBe(
       'ROOM_EXPIRED',

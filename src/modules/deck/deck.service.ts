@@ -6,6 +6,7 @@
 // Round / CriteriaRecord / MasterDeck tables of T02; until then the tests use an in-memory store.
 
 import {
+  AppError,
   confirmationRequired,
   criteriaUnchanged,
   generationFailed,
@@ -14,17 +15,15 @@ import {
   notEnoughParticipants,
   notEnoughSubmissions,
   notHost,
-  roomClosed,
-  roomExpired,
 } from '../../common/errors.js';
 import { MIN_ROUND_PARTICIPANTS, MIN_SUBMISSIONS_TO_GENERATE } from '../../config/constants.js';
+import { assertRoomAvailable } from '../context/context.state.js';
 import type { MasterDeckDto, RoundPhase } from '../context/context.types.js';
 import type { Place } from '../place/place.types.js';
 import { generateMasterDeck, type EngineCriteria, type GeoPoint } from './deck.engine.js';
 
 export interface RoundParticipant {
   participantId: string;
-  role: 'HOST' | 'GUEST';
   excluded: boolean;
   /** Present only when the participant submitted */
   submitted: EngineCriteria | null;
@@ -47,9 +46,20 @@ export interface RoomState {
   referencePoint: GeoPoint;
 }
 
+/**
+ * The caller as the room sees them NOW (contract 3.4, 5.1 step 5): the Host role is read from the
+ * current room membership and never snapshotted at round start; `inRound` says whether they are
+ * a current-round participant (a late-joining Host is not).
+ */
+export interface Caller {
+  role: 'HOST' | 'GUEST';
+  inRound: boolean;
+}
+
 /** One transaction holding the row lock of the room. */
 export interface DeckTx {
   room(): Promise<RoomState>;
+  caller(participantId: string): Promise<Caller | null>;
   round(): Promise<RoundState>;
   excludeParticipants(ids: string[]): Promise<void>;
   setPhase(phase: RoundPhase): Promise<void>;
@@ -59,11 +69,13 @@ export interface DeckTx {
 
 export interface DeckStore {
   withRoomLock<T>(roomCode: string, fn: (tx: DeckTx) => Promise<T>): Promise<T>;
-  loadCandidates(): Promise<Place[]>;
+  /** Bounding area from the reference point and the effective (smallest submitted) radius */
+  loadCandidates(area: { latitude: number; longitude: number; radiusKm: number }): Promise<Place[]>;
 }
 
 export interface DeckNotifier {
-  generating(roundNo: number): void;
+  /** `excludedParticipantIds` are the pending participants dropped at Proceed (may be empty) */
+  generating(roundNo: number, excludedParticipantIds: string[]): void;
   ready(deck: MasterDeckDto, participantIds: string[]): void;
   noMatch(roundNo: number): void;
   failed(roundNo: number): void;
@@ -71,7 +83,8 @@ export interface DeckNotifier {
 
 export interface GenerateDeckResult {
   created: boolean;
-  deck: MasterDeckDto;
+  /** Null for a Host who is not a current-round participant (contract 6.8) */
+  deck: MasterDeckDto | null;
 }
 
 /** Stable identity of the submission set: who took part and which saved version each had. */
@@ -84,33 +97,38 @@ export function submissionFingerprint(participants: readonly RoundParticipant[])
 }
 
 type Plan =
-  | { kind: 'EXISTING'; deck: MasterDeckDto }
+  | { kind: 'EXISTING'; deck: MasterDeckDto | null }
   | {
       kind: 'GO';
       excludeIds: string[];
+      callerInRound: boolean;
       room: RoomState;
       roundNo: number;
       excludedPlaceIds: string[];
     };
 
-function assertRoomUsable(room: RoomState, now: Date): void {
-  if (room.status === 'CLOSED') throw roomClosed();
-  if (room.status === 'EXPIRED' || room.expiresAt.getTime() <= now.getTime()) throw roomExpired();
-}
-
-/** Contract 6.8 "Check order" after the guard: rows from top to bottom. */
+/** Contract 5.1 then 6.8 "Check order": room, Host, then the rows from top to bottom. */
 export function planGeneration(
   round: RoundState,
   room: RoomState,
+  caller: Caller | null,
   callerId: string,
   proceedWithSubmittedOnly: boolean,
   now: Date,
 ): Plan {
-  const caller = round.participants.find((p) => p.participantId === callerId);
+  assertRoomAvailable(room, now);
   if (caller?.role !== 'HOST') throw notHost();
-  if (round.phase === 'DECK_READY' && round.deck) return { kind: 'EXISTING', deck: round.deck };
+  if (round.phase === 'DECK_READY' && round.deck) {
+    return { kind: 'EXISTING', deck: caller.inRound ? round.deck : null };
+  }
   if (round.phase === 'GENERATING') throw generationInProgress();
   if (round.phase === 'NO_MATCH') throw criteriaUnchanged();
+  if (
+    round.lastNoMatchFingerprint !== null &&
+    round.lastNoMatchFingerprint === submissionFingerprint(round.participants)
+  ) {
+    throw criteriaUnchanged();
+  }
 
   const active = round.participants.filter((p) => !p.excluded);
   if (active.length < MIN_ROUND_PARTICIPANTS) throw notEnoughParticipants();
@@ -118,16 +136,11 @@ export function planGeneration(
   if (submitted.length < MIN_SUBMISSIONS_TO_GENERATE) throw notEnoughSubmissions();
   const pending = active.filter((p) => p.submitted === null);
   if (pending.length > 0 && !proceedWithSubmittedOnly) throw confirmationRequired();
-  if (
-    round.lastNoMatchFingerprint !== null &&
-    round.lastNoMatchFingerprint === submissionFingerprint(round.participants)
-  ) {
-    throw criteriaUnchanged();
-  }
-  assertRoomUsable(room, now);
+  const excludeIds = pending.map((p) => p.participantId);
   return {
     kind: 'GO',
-    excludeIds: pending.map((p) => p.participantId),
+    excludeIds,
+    callerInRound: caller.inRound && !excludeIds.includes(callerId),
     room,
     roundNo: round.roundNo,
     excludedPlaceIds: round.excludedPlaceIds,
@@ -148,6 +161,7 @@ export async function generateDeck(
     const planned = planGeneration(
       await tx.round(),
       await tx.room(),
+      await tx.caller(callerId),
       callerId,
       body.proceedWithSubmittedOnly === true,
       now(),
@@ -159,7 +173,7 @@ export async function generateDeck(
     return planned;
   });
   if (plan.kind === 'EXISTING') return { created: false, deck: plan.deck };
-  notifier.generating(plan.roundNo);
+  notifier.generating(plan.roundNo, plan.excludeIds);
 
   // Compute without a transaction.
   let outcome: ReturnType<typeof generateMasterDeck>;
@@ -168,7 +182,8 @@ export async function generateDeck(
     const criteria = round.participants
       .filter((p) => !p.excluded && p.submitted !== null)
       .map((p) => p.submitted as EngineCriteria);
-    const places = await store.loadCandidates();
+    const radiusKm = Math.min(...criteria.map((c) => c.radiusKm));
+    const places = await store.loadCandidates({ ...plan.room.referencePoint, radiusKm });
     outcome = generateMasterDeck({
       referencePoint: plan.room.referencePoint,
       criteria,
@@ -182,7 +197,7 @@ export async function generateDeck(
   // Tx 2: re-check and finalize.
   try {
     const result = await store.withRoomLock(roomCode, async (tx) => {
-      assertRoomUsable(await tx.room(), now());
+      assertRoomAvailable(await tx.room(), now());
       const round = await tx.round();
       if (round.phase !== 'GENERATING') throw generationFailed();
       if (outcome.outcome === 'NO_MATCH') {
@@ -207,13 +222,10 @@ export async function generateDeck(
       throw noMatchingPlaces();
     }
     notifier.ready(result.deck, result.ids);
-    return { created: true, deck: result.deck };
+    return { created: true, deck: plan.callerInRound ? result.deck : null };
   } catch (error) {
-    if (error instanceof Error && error.name === 'AppError') {
-      const code = (error as { code?: string }).code;
-      if (code === 'NO_MATCHING_PLACES' || code === 'ROOM_EXPIRED' || code === 'ROOM_CLOSED') {
-        throw error;
-      }
+    if (error instanceof AppError) {
+      if (['NO_MATCHING_PLACES', 'ROOM_EXPIRED', 'ROOM_CLOSED'].includes(error.code)) throw error;
     }
     return rollback(store, notifier, roomCode, plan.roundNo);
   }
