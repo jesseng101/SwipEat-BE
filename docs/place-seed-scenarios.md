@@ -29,4 +29,4 @@ Dĩ An clusters overlap each other for radii of 3 km and more, so use `hcmut1` o
 | Missing rating                    | HCMUT Campus 1       | radius 1 km, budget `BUDGET`, cuisine `VIETNAMESE`           | `seed-hcmut1-115` and `-116` (rating null) rank after rated places with the same score                                             |
 | Missing price                     | HCMUT Campus 1       | radius 1 km, budget `MODERATE`                               | `seed-hcmut1-117` and `-118` (price null) are kept, with no budget point                                                           |
 
-AC-05.1 in the BA spec uses 8 km, which is not a supported radius; the contract reads it as "the smallest submitted radius wins" (contract Epic 2 §10.3, open question 1).
+AC-05.1 in the BA spec uses 8 km, which is not a supported radius; the contract applies "the smallest submitted radius wins" (contract Epic 2 §10.2 #11).
