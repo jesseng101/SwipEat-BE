@@ -29,7 +29,7 @@ Everything in EPIC 1 §1 applies unchanged: base URL `/api/v1`, JSON camelCase, 
 
 ## 2. Domain constants and supported values
 
-BE `src/config/constants.ts` [⏳ T03]; FE keeps an identical copy (T10). The options endpoint (§6.1) returns the same lists with labels, so the FE can render the form from it.
+BE `src/config/constants.ts` [🚧 T03]; FE keeps an identical copy (T10). The options endpoint (§6.1) returns the same lists with labels, so the FE can render the form from it.
 
 | Constant                      | Value                                                                                                                                                 | Rule         |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
@@ -375,7 +375,7 @@ All under `/api/v1`. 🔒 = `Authorization: Bearer <participantToken>` required;
 | 6.9  | `GET /rooms/:roomCode/context/state` 🔒               | any room participant | Recover full EPIC 2 state      | T09  |
 | 6.10 | `GET /rooms/:roomCode/deck` 🔒                        | current-round member | Get finalized Master Deck      | T08  |
 
-### 6.1 Context options – `GET /api/v1/context/options` ⏳ [T03] (FR-06…FR-10, BA §2)
+### 6.1 Context options – `GET /api/v1/context/options` 🚧 [T03] (FR-06…FR-10, BA §2)
 
 No auth (static values). Response `200` → `ContextOptionsDto`:
 
@@ -684,7 +684,9 @@ Errors: guard (§5.1) incl. `NOT_IN_CURRENT_ROUND` (late joiners do not receive 
 
 ---
 
-## 7. Master Deck engine rules (T07 – what QA computes expected decks from)
+## 7. Master Deck engine rules (T07 🚧 – what QA computes expected decks from)
+
+Implemented as the pure function `generateMasterDeck` in `src/modules/deck/deck.engine.ts`; the concrete demo places and criteria sets QA can reproduce are in [`place-seed-scenarios.md`](place-seed-scenarios.md).
 
 Input: submitted criteria of the non-excluded current-round participants, room reference point, candidate places (`place-data-decision.md` §5), `excludedPlaceIds` (empty in EPIC 2; filled by the EPIC 4 rematch – BA §17).
 
@@ -803,3 +805,4 @@ Every EPIC 2 route calls 6.9 on load and redirects according to the §6.9 table,
 | ------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0.3.0   | 2026-10-13 | Initial EPIC 2 contract (E2-T01) – draft for team review                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 0.4.0   | 2026-10-13 | Aligned with the BA Response of 12 Oct: new supported values; round phases `COLLECTING/GENERATING/NO_MATCH/DECK_READY/CANCELLED`; separate criteria and connection status; Proceed with submitted participants (`proceedWithSubmittedOnly`, `NOT_ENOUGH_SUBMISSIONS`, `CONFIRMATION_REQUIRED`); late joiners allowed (`ROUND_IN_PROGRESS` removed, `NOT_ROUND_MEMBER` → `NOT_IN_CURRENT_ROUND`); `NO_MATCH` with `CRITERIA_UNCHANGED`; Cancel in `NO_MATCH`; Place Card snapshot; deck only to round participants; `excludedPlaceIds`; missing rating sorts last. |
+| 0.4.1   | 2026-10-19 | E2-T03 / E2-T07 implementation (no shape change): `GET /context/options` and the engine marked 🚧; `places` table, `PlaceProvider` and demo seed added; seed scenarios documented in `place-seed-scenarios.md`.                                                                                                                                                                                                                                                                                                                                                   |
