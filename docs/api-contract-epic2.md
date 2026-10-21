@@ -2,7 +2,7 @@
 
 |              |                                                                                                                                                                 |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.4.0 – 13 Oct 2026 (draft for review)                                                                                                                         |
+| **Version**  | v0.4.2 – 21 Oct 2026 (draft for review)                                                                                                                         |
 | **Owner**    | Nguyễn Anh Thy (Tech Lead) – task E2-T01                                                                                                                        |
 | **Scope**    | EPIC 2 – Rounds, personal criteria, group completion, Proceed, Cancel, Master Deck generation, no-match and recovery                                            |
 | **Based on** | BA Response of 12 Oct 2026 (baseline for Epic 2 Specification v1.1) – **wins over v1.0 where they differ**; Epic 2 Specification v1.0 (BR, FR, NFR, VE, BD ids) |
@@ -95,14 +95,16 @@ A participant in `GRACE_PERIOD` is still a current-round participant. A submitte
 
 ### 3.4 Round membership
 
-| Who                                                                      | In the current round?                                            | Can do                                                     |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ---------------------------------------------------------- |
-| Room participants present when the round started                         | yes                                                              | criteria, status, deck                                     |
-| **Late joiner** – joined the room after the round started (BA §6)        | no                                                               | Lobby / waiting; round actions → `NOT_IN_CURRENT_ROUND`    |
-| **Excluded** – had not submitted when the Host proceeded (BA §4, AC-P03) | no – for the rest of this round, also after a generation failure | Lobby / waiting; round actions → `NOT_IN_CURRENT_ROUND`    |
-| Left / timed out (EPIC 1)                                                | no – row deleted                                                 | rejoining = new participant (EPIC 1); waits for next round |
+| Who                                                                      | In the current round?                                            | Can do                                                      |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------- | ----------------------------------------------------------- |
+| Room participants present when the round started                         | yes                                                              | criteria, status, deck                                      |
+| **Late joiner** – joined the room after the round started (BA §6)        | no                                                               | Lobby / waiting; criteria and deck → `NOT_IN_CURRENT_ROUND` |
+| **Excluded** – had not submitted when the Host proceeded (BA §4, AC-P03) | no – for the rest of this round, also after a generation failure | Lobby / waiting; criteria and deck → `NOT_IN_CURRENT_ROUND` |
+| Left / timed out (EPIC 1)                                                | no – row deleted                                                 | rejoining = new participant (EPIC 1); waits for next round  |
 
 Late joiners and excluded participants **stay room members and keep their capacity slot** (BA §4, §6). Joining the room is never blocked by a round (no change to EPIC 1 join).
+
+**Host actions follow the room role, not round membership** (BA §5, UC-03 E4 / AC-04.4; §10.2 #9). Start (§6.2), Cancel (§6.3) and Generate (§6.8) check the caller's **current** room role (EPIC 1 `participants.role`, never a snapshot taken at round start). A Host who is not in the current round – a late joiner who became Host by transfer, or a Host excluded at Proceed – can still Proceed / Cancel and never gets `NOT_IN_CURRENT_ROUND` for these actions. Round membership still decides criteria and deck access: such a Host has no criteria and does not receive the deck (BA §6, §16).
 
 ### 3.5 Readiness (Host's Generate button)
 
@@ -274,7 +276,7 @@ Same shape and rules as EPIC 1 §5 (`{ error: { code, message, details? } }`; cl
 | HTTP | `code`                    | When                                                                                             | Ref            |
 | ---- | ------------------------- | ------------------------------------------------------------------------------------------------ | -------------- |
 | 403  | `NOT_HOST`                | Host-only action (start, cancel, generate) called by a Guest. Nothing changes                    | VE-02, AC-C02  |
-| 403  | `NOT_IN_CURRENT_ROUND`    | Late joiner or excluded participant calls a round action                                         | BA §6, AC-P03  |
+| 403  | `NOT_IN_CURRENT_ROUND`    | Late joiner or excluded participant calls a criteria or deck action – never for Host actions     | BA §6, AC-P03  |
 | 404  | `DECK_NOT_FOUND`          | `GET /deck` before a deck exists                                                                 | –              |
 | 409  | `CONTEXT_NOT_STARTED`     | Round action while there is no active round (Lobby, or last round cancelled)                     | –              |
 | 409  | `NOT_ENOUGH_PARTICIPANTS` | Start with < 3 room participants, or generate with < 3 current-round participants                | VE-01, VE-09   |
@@ -296,8 +298,8 @@ One shared guard (T09) – the same order everywhere so QA can predict the code:
 1. `INVALID_ROOM_CODE` (path)
 2. `INVALID_SESSION` → `NOT_A_PARTICIPANT` (token)
 3. `ROOM_CLOSED` → `ROOM_EXPIRED` (EPIC 1 `assertRoomAvailable`, which checks `expiresAt` itself)
-4. `CONTEXT_NOT_STARTED` → `NOT_IN_CURRENT_ROUND` (only for endpoints that need a round)
-5. `NOT_HOST` (Host-only endpoints)
+4. `CONTEXT_NOT_STARTED` (endpoints that need a round) → `NOT_IN_CURRENT_ROUND` (only for endpoints that need round membership: criteria §6.4–6.6, deck §6.10 – not for the Host actions §6.3, §6.8, see §3.4)
+5. `NOT_HOST` (Host-only endpoints; the caller's current room role)
 6. Phase / state checks of the endpoint (`CRITERIA_LOCKED`, `NOT_ENOUGH_SUBMISSIONS`, …)
 7. Body validation (`VALIDATION_ERROR`)
 
@@ -579,9 +581,11 @@ Send `true` after the Host has confirmed the warning "participants who have not 
 
 Check order: guard (§5.1), `NOT_HOST`, then the rows above from top to bottom.
 
+**Host outside the current round** (§3.4 – a late joiner who became Host, or a Host excluded at Proceed): the same rows, status codes and events apply, but the body of the two success rows is `{ "deck": null }` – the deck goes only to round participants (BA §6, §16). The FE then shows public status (§6.7, §6.9). Response type: `{ deck: MasterDeckDto | null }`.
+
 Behaviour:
 
-1. **Revalidate & lock (tx 1, row lock on the room):** checks above. Mark every non-submitted round participant as **excluded** (`NOT_SUBMITTED_WHEN_PROCEEDED` – AC-P03); they stay in the room. Round → `GENERATING`. Commit; emit `deck:generating` and, if anyone was excluded, `context:status-changed` (`PENDING_EXCLUDED`).
+1. **Revalidate & lock (tx 1, row lock on the room):** checks above, in the same order as outside the lock – room `ACTIVE` / `expiresAt` first (§5.1 step 3), so a room that closes between the guard and the lock gives `410`. Mark every non-submitted round participant as **excluded** (`NOT_SUBMITTED_WHEN_PROCEEDED` – AC-P03); they stay in the room. Round → `GENERATING`. Commit; emit `deck:generating` and, if anyone was excluded, `context:status-changed` (`PENDING_EXCLUDED`).
 2. **Compute (no tx):** load the submitted criteria of the remaining round participants, the candidate places and `round.excludedPlaceIds`; run the engine (§7).
 3. **Finalize (tx 2, row lock on the room):** re-check room `ACTIVE` and `expiresAt` (AC-07.2) and that the round is still `GENERATING`; insert `MasterDeck` + items (`UNIQUE(roundId)` is the last line of defence); round → `DECK_READY`. Commit; emit `deck:ready` to the round participants only and `context:status-changed` (`DECK_READY`) to the room.
 4. **No match:** no deck row; round → `NO_MATCH`; criteria stay `SUBMITTED` (no automatic change – AC-06.2); the submission set is fingerprinted so an identical retry is refused (`CRITERIA_UNCHANGED`). Emit `deck:no-match`.
@@ -640,6 +644,8 @@ FE routing from the result:
 | `NO_MATCH`                                         | `/room/:roomCode/status` (WF-05)                                                                      |
 | `DECK_READY`                                       | `/room/:roomCode/deck` → EPIC 3                                                                       |
 
+Exception: a Host with `inRound = false` may open `/room/:roomCode/status` explicitly (public status only) to use Proceed / Cancel (§3.4). Refresh and deep links still follow the table.
+
 ### 6.10 Master Deck – `GET /api/v1/rooms/:roomCode/deck` 🔒 ⏳ [T08] (AC-05.5, FR-28, BA §13)
 
 Response `200` → `{ "deck": MasterDeckDto }` – byte-for-byte the same for every current-round participant (BR-20, NFR-06).
@@ -693,7 +699,7 @@ Input: submitted criteria of the non-excluded current-round participants, room r
 1. Drop places in `excludedPlaceIds`.
 2. `effectiveRadiusKm = min(radiusKm)`.
 3. Distance: Haversine straight line, earth radius 6 371 000 m, from the room reference point (BA §9). Eligible when `distanceMeters ≤ effectiveRadiusKm × 1000`.
-4. Exclude a place if, for **any** participant, a selected dietary value is not in its `dietarySupportTags` (`VEGAN` also satisfies `VEGETARIAN`) or a selected allergy is not in its `allergenAccommodationTags`. Missing metadata = not satisfied = excluded. Never relaxed (NFR-07, BA §2.4).
+4. Exclude a place if, for **any** participant, a selected dietary value is not in its `dietarySupportTags` (`VEGAN` also satisfies `VEGETARIAN`, not the reverse – §10.2 #10) or a selected allergy is not in its `allergenAccommodationTags`. Missing metadata = not satisfied = excluded. Never relaxed (NFR-07, BA §2.4).
 5. `totalScore = Σ participants [budget ≠ NO_PREFERENCE ∧ budget = place.priceLevel] + [cuisines ≠ [NO_PREFERENCE] ∧ cuisines ∩ place.cuisineTags ≠ ∅]`. Missing `priceLevel` → no budget point, never excluded (BA §8).
 6. Sort: `totalScore` desc → places with a rating before places without, `rating` desc → `distanceMeters` asc (unrounded) → `placeId` asc (ordinal string compare).
 7. Take the first 20 (`MASTER_DECK_MAX_SIZE`). Empty → `NO_MATCHING_PLACES`.
@@ -779,23 +785,28 @@ Every EPIC 2 route calls 6.9 on load and redirects according to the §6.9 table,
 
 ### 10.2 Technical decisions (Tech Lead)
 
-| #   | Topic                    | Decision                                                                                                                        |
-| --- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Dietary / allergy "none" | No `NONE` value – an empty array means no constraint (AC-02.3)                                                                  |
-| 2   | Exclusions after failure | Participants excluded at Proceed stay excluded for the round, also after a failure or a no match (same submission set – BA §15) |
-| 3   | Connection status values | Reuse EPIC 1 `CONNECTED` / `GRACE_PERIOD`; UI shows "Reconnecting"                                                              |
-| 4   | Multiple tabs            | Last write wins on the single record; other tabs informed by `criteria:updated`                                                 |
-| 5   | Submit body              | Submit sends the values (save + submit in one call)                                                                             |
-| 6   | Unchanged-input check    | Fingerprint of the submitted set at no match; an identical set → `CRITERIA_UNCHANGED`                                           |
-| 7   | Cancelled criteria       | Deleted (not kept, not reused – BA §5, NFR-08)                                                                                  |
-| 8   | Distance                 | Haversine metres for filtering and sorting; `distanceKm` rounded to 0.1 km for display                                          |
+| #   | Topic                    | Decision                                                                                                                                                                                                      |
+| --- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Dietary / allergy "none" | No `NONE` value – an empty array means no constraint (AC-02.3)                                                                                                                                                |
+| 2   | Exclusions after failure | Participants excluded at Proceed stay excluded for the round, also after a failure or a no match (same submission set – BA §15)                                                                               |
+| 3   | Connection status values | Reuse EPIC 1 `CONNECTED` / `GRACE_PERIOD`; UI shows "Reconnecting"                                                                                                                                            |
+| 4   | Multiple tabs            | Last write wins on the single record; other tabs informed by `criteria:updated`                                                                                                                               |
+| 5   | Submit body              | Submit sends the values (save + submit in one call)                                                                                                                                                           |
+| 6   | Unchanged-input check    | Fingerprint of the submitted set at no match; an identical set → `CRITERIA_UNCHANGED`                                                                                                                         |
+| 7   | Cancelled criteria       | Deleted (not kept, not reused – BA §5, NFR-08)                                                                                                                                                                |
+| 8   | Distance                 | Haversine metres for filtering and sorting; `distanceKm` rounded to 0.1 km for display                                                                                                                        |
+| 9   | Host outside the round   | Host actions follow the current room role, deck access follows round membership; Generate returns `{ deck: null }` to such a Host (§3.4, §6.8 – BA §5, §6, §16, AC-04.4)                                      |
+| 10  | `VEGAN` and `VEGETARIAN` | A `VEGAN` tag also satisfies a `VEGETARIAN` requirement, never the reverse (§7 rule 4) – it can never admit a place that breaks the constraint                                                                |
+| 11  | Effective radius         | The smallest submitted radius wins. The 8 km in AC-05.1 is not a supported radius and is read as an example only; QA uses the 5 / 3 / 10 km scenario in `place-seed-scenarios.md`                             |
+| 12  | Demo seed data           | The seed's dietary / allergen tags are invented: dev, demo and QA only, never seeded into a public or production deployment. The FE shows a demo-data notice on the deck while `metadataSource = "TEAM_SEED"` |
+
+Decisions 9–12 (v0.4.2) interpret the BA Response where it is silent. They are recorded here as required by BA §21, so the BA can confirm or override them in Epic 2 Specification v1.1.
 
 ### 10.3 Still open (to the BA)
 
-| #   | Question                                                                                                                             |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | AC-05.1 uses 8 km, which is not a supported radius (1, 3, 5, 10, 15). The contract reads it as "the smallest submitted radius wins". |
-| 2   | Budget bands used to curate seed `priceLevel`: < 60k / 60–150k / > 150k VND per person.                                              |
+| #   | Question                                                                                |
+| --- | --------------------------------------------------------------------------------------- |
+| 1   | Budget bands used to curate seed `priceLevel`: < 60k / 60–150k / > 150k VND per person. |
 
 ---
 
@@ -806,3 +817,4 @@ Every EPIC 2 route calls 6.9 on load and redirects according to the §6.9 table,
 | 0.3.0   | 2026-10-13 | Initial EPIC 2 contract (E2-T01) – draft for team review                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | 0.4.0   | 2026-10-13 | Aligned with the BA Response of 12 Oct: new supported values; round phases `COLLECTING/GENERATING/NO_MATCH/DECK_READY/CANCELLED`; separate criteria and connection status; Proceed with submitted participants (`proceedWithSubmittedOnly`, `NOT_ENOUGH_SUBMISSIONS`, `CONFIRMATION_REQUIRED`); late joiners allowed (`ROUND_IN_PROGRESS` removed, `NOT_ROUND_MEMBER` → `NOT_IN_CURRENT_ROUND`); `NO_MATCH` with `CRITERIA_UNCHANGED`; Cancel in `NO_MATCH`; Place Card snapshot; deck only to round participants; `excludedPlaceIds`; missing rating sorts last. |
 | 0.4.1   | 2026-10-19 | E2-T03 / E2-T07 implementation (no shape change): `GET /context/options` and the engine marked 🚧; `places` table, `PlaceProvider` and demo seed added; seed scenarios documented in `place-seed-scenarios.md`.                                                                                                                                                                                                                                                                                                                                                   |
+| 0.4.2   | 2026-10-21 | Tech Lead decisions §10.2 #9–12. Host actions (start, cancel, generate) follow the current room role and never return `NOT_IN_CURRENT_ROUND` (§3.4, §5, §5.1); Generate returns `{ deck: null }` to a Host outside the round (**FE: generate response schema must accept `deck: null`**); room availability re-checked first inside the generate lock (§6.8); a Host outside the round may open `/status` (§6.9). `VEGAN` ⊇ `VEGETARIAN` and effective-radius reading recorded; open question 1 (8 km) closed; demo-seed usage rule.                              |
