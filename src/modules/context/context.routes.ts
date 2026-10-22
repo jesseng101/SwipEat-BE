@@ -2,8 +2,8 @@
 // REST routes for EPIC 2 Context Collection (contract §6).
 
 import { Router } from 'express';
-import { invalidRoomCode, invalidSession } from '../../common/errors.js';
-import { roomCodeSchema } from '../room/room.validation.js';
+import { invalidSession } from '../../common/errors.js';
+import { extractBearerToken, parseRoomCode } from '../../common/http.js';
 import { buildContextOptions } from './context.options.js';
 import {
   authenticateParticipant,
@@ -18,18 +18,6 @@ import {
 } from './context.service.js';
 
 export const contextRouter = Router();
-
-function extractBearerToken(authHeader: unknown): string | null {
-  if (typeof authHeader !== 'string') return null;
-  const match = /^Bearer (.+)$/.exec(authHeader);
-  return match?.[1] ?? null;
-}
-
-function parseRoomCode(value: unknown): string {
-  const parsed = roomCodeSchema.safeParse(value);
-  if (!parsed.success) throw invalidRoomCode();
-  return parsed.data;
-}
 
 // ─── §6.1 Context options (public) ──────────────────────────────────────────
 

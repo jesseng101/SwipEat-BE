@@ -23,13 +23,16 @@ export function createDeckNotifier(roomId: string): DeckNotifier {
     return loadContextStatus(roomRow, round);
   }
 
-  /** Runs one emission, logging instead of throwing. */
+  /**
+   * Emissions are fire-and-forget for the request, but they run strictly one after the other, in
+   * the order the service calls them: `generating` (which reads the status first) must never be
+   * overtaken by `ready`, or the FE would overwrite the final status with a stale GENERATING one.
+   */
+  let chain: Promise<void> = Promise.resolve();
   function safely(label: string, job: () => Promise<void> | void): void {
-    void Promise.resolve()
-      .then(job)
-      .catch((error: unknown) => {
-        console.error(`[socket] ${label} failed for room ${roomId}:`, error);
-      });
+    chain = chain.then(job).catch((error: unknown) => {
+      console.error(`[socket] ${label} failed for room ${roomId}:`, error);
+    });
   }
 
   return {

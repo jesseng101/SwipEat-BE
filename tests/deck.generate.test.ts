@@ -1,79 +1,26 @@
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { createApp } from '../src/app.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { prisma } from '../src/lib/prisma.js';
 import { prismaDeckStore } from '../src/modules/deck/deck.store.prisma.js';
 import { ensureSeedPlaces } from '../src/modules/place/place.seed.js';
-import { deleteRooms, insertParticipant, insertRoom } from './helpers/db.js';
-
-const app = createApp();
-const created = new Set<string>();
-
-const OPEN = {
-  radiusKm: 5,
-  budget: 'NO_PREFERENCE',
-  cuisines: ['NO_PREFERENCE'],
-  dietary: [],
-  allergies: [],
-};
-/** Nine allergies at once: no seeded place verifiably serves all of them. */
-const IMPOSSIBLE = {
-  ...OPEN,
-  radiusKm: 1,
-  allergies: [
-    'MILK',
-    'EGGS',
-    'FISH',
-    'CRUSTACEAN_SHELLFISH',
-    'TREE_NUTS',
-    'PEANUTS',
-    'WHEAT',
-    'SOY',
-    'SESAME',
-  ],
-};
-
-interface Member {
-  id: string;
-  token: string;
-}
-
-async function roomWith(size: number) {
-  const room = await insertRoom();
-  created.add(room.roomCode);
-  const members: Member[] = [];
-  for (let i = 0; i < size; i++) {
-    const token = `deck-${i}-${room.roomCode}`;
-    const p = await insertParticipant(room.id, `Member${i}`, { role: i === 0 ? 'HOST' : 'GUEST' });
-    await prisma.participant.update({
-      where: { id: p.id },
-      data: { sessionTokenHash: hashToken(token) },
-    });
-    members.push({ id: p.id, token });
-  }
-  return { room, host: members[0]!, guests: members.slice(1), members };
-}
-
-const url = (code: string, path: string) => `/api/v1/rooms/${encodeURIComponent(code)}${path}`;
-const as = (m: Member) => ({ Authorization: `Bearer ${m.token}` });
-const start = (code: string, host: Member) =>
-  request(app).post(url(code, '/context/start')).set(as(host));
-const submit = (code: string, m: Member, body: object) =>
-  request(app).post(url(code, '/context/criteria/me/submit')).set(as(m)).send(body);
-const generate = (code: string, m: Member, body: object = {}) =>
-  request(app).post(url(code, '/deck/generate')).set(as(m)).send(body);
-const getDeck = (code: string, m: Member) => request(app).get(url(code, '/deck')).set(as(m));
-
-async function readyRoom(size = 3, criteria: object = OPEN) {
-  const ctx = await roomWith(size);
-  expect((await start(ctx.room.roomCode, ctx.host)).status).toBe(201);
-  for (const m of ctx.members) {
-    expect((await submit(ctx.room.roomCode, m, criteria)).status).toBe(200);
-  }
-  return ctx;
-}
+import { deleteRooms, insertParticipant } from './helpers/db.js';
+import {
+  IMPOSSIBLE,
+  OPEN,
+  app,
+  as,
+  created,
+  generate,
+  getDeck,
+  readyRoom,
+  roomWith,
+  start,
+  submit,
+  url,
+  type Member,
+} from './helpers/epic2.js';
 
 beforeAll(async () => {
   await ensureSeedPlaces();
@@ -237,6 +184,8 @@ describe('generate under failure and races (T16)', () => {
     expect(res.body.error.code).toBe('ROOM_EXPIRED');
     const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
     expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(0);
+    // Released, so /context/state never reports GENERATING for a dead room.
+    expect(round.phase).toBe('COLLECTING');
   });
 
   it('technical failure: 503, round back to COLLECTING, exclusions kept, retry works', async () => {
@@ -298,6 +247,41 @@ describe('generate under failure and races (T16)', () => {
   });
 });
 
+describe('POST deck/generate body validation (contract 5.1 step 7)', () => {
+  it('rejects a non-boolean proceedWithSubmittedOnly with 400 after the state checks pass', async () => {
+    const { room, host } = await readyRoom();
+    const res = await generate(room.roomCode, host, { proceedWithSubmittedOnly: 'true' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(res.body.error.details).toEqual([
+      { field: 'proceedWithSubmittedOnly', rule: 'invalid_type' },
+    ]);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(round.phase).toBe('COLLECTING');
+  });
+
+  it('rejects unknown fields', async () => {
+    const { room, host } = await readyRoom();
+    const res = await generate(room.roomCode, host, { proceed: true });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual([{ field: 'body', rule: 'unknown_field' }]);
+  });
+
+  it('state errors win over body errors (a Guest sees NOT_HOST, not VALIDATION_ERROR)', async () => {
+    const { room, guests } = await readyRoom();
+    const res = await generate(room.roomCode, guests[0]!, { proceedWithSubmittedOnly: 'yes' });
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('NOT_HOST');
+  });
+
+  it('accepts an empty body and an explicit false', async () => {
+    const { room, host } = await readyRoom();
+    expect((await generate(room.roomCode, host, { proceedWithSubmittedOnly: false })).status).toBe(
+      201,
+    );
+  });
+});
+
 describe('GET /rooms/:roomCode/deck (6.10)', () => {
   it('404 DECK_NOT_FOUND before generation, 409 CONTEXT_NOT_STARTED without a round', async () => {
     const { room, host } = await readyRoom();
@@ -309,6 +293,25 @@ describe('GET /rooms/:roomCode/deck (6.10)', () => {
     const none = await getDeck(idle.room.roomCode, idle.host);
     expect(none.status).toBe(409);
     expect(none.body.error.code).toBe('CONTEXT_NOT_STARTED');
+  });
+
+  it('a late joiner gets 403 NOT_IN_CURRENT_ROUND and no deck in /context/state', async () => {
+    const { room, host } = await readyRoom();
+    await generate(room.roomCode, host);
+    const token = `late-${room.roomCode}`;
+    const late = await insertParticipant(room.id, 'LateJoiner', { role: 'GUEST' });
+    await prisma.participant.update({
+      where: { id: late.id },
+      data: { sessionTokenHash: hashToken(token) },
+    });
+    const lateMember: Member = { id: late.id, token };
+
+    const res = await getDeck(room.roomCode, lateMember);
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('NOT_IN_CURRENT_ROUND');
+    const state = await request(app).get(url(room.roomCode, '/context/state')).set(as(lateMember));
+    expect(state.body.me).toMatchObject({ inRound: false, waitingReason: 'JOINED_DURING_ROUND' });
+    expect(state.body.deck).toBeNull();
   });
 
   it('recovery returns the deck inside /context/state for a round participant', async () => {

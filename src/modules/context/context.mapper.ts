@@ -50,9 +50,12 @@ export function toDeckPlaceDto(place: DeckPlace): DeckPlaceDto {
   };
 }
 
-export function toMasterDeckDto(deck: MasterDeck & { places: DeckPlace[] }): MasterDeckDto {
+export function toMasterDeckDto(
+  deck: MasterDeck & { places: DeckPlace[] },
+  roundNo: number,
+): MasterDeckDto {
   return {
-    roundNo: 1, // overwritten by caller with round.roundNo
+    roundNo,
     generatedAt: deck.generatedAt.toISOString(),
     effectiveRadiusKm: deck.effectiveRadiusKm as RadiusKm,
     size: deck.size,

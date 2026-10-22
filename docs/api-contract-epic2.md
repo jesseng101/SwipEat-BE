@@ -566,6 +566,8 @@ Body (optional):
 
 Send `true` after the Host has confirmed the warning "participants who have not submitted will not take part in this round". Not needed when everybody has submitted.
 
+The body is validated last, after every state check in the table below: a non-boolean `proceedWithSubmittedOnly` or an unknown field gives `400 VALIDATION_ERROR` (`details[].rule` = `invalid_type` / `unknown_field`), but only when no state error applies first (§5.1).
+
 | Situation                                      | Response                                               | Events                                                                         | AC                |
 | ---------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ | ----------------- |
 | Ready, places found                            | `201` → `{ "deck": MasterDeckDto }`                    | `deck:generating`, then `deck:ready` + `context:status-changed` (`DECK_READY`) | AC-05.1…5, AC-P01 |

@@ -23,10 +23,21 @@ import type {
 
 const provider = new LocalSeedProvider();
 
-/** Generation can take a moment; the default 5 s interactive timeout is too tight for tx 2. */
+/**
+ * Each transaction first waits for the room row lock, which a concurrent Save / Submit / Start may
+ * hold, so the default 5 s interactive timeout is too tight. The engine itself runs outside any
+ * transaction (contract 6.8 step 2).
+ */
 const TX_OPTIONS = { maxWait: 5_000, timeout: 15_000 } as const;
 
 function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
+  /** The round id cannot change while the room lock is held: look it up once per transaction. */
+  let cachedRoundId: string | undefined;
+  async function activeRoundId(): Promise<string> {
+    cachedRoundId ??= (await activeRound()).id;
+    return cachedRoundId;
+  }
+
   async function activeRound() {
     const round = await tx.round.findFirst({
       where: { roomId, phase: { not: 'CANCELLED' } },
@@ -78,8 +89,7 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
           criteriaVersion: record?.version ?? 0,
         };
       });
-      const deckDto = deck ? toMasterDeckDto(deck) : null;
-      if (deckDto) deckDto.roundNo = round.roundNo;
+      const deckDto = deck ? toMasterDeckDto(deck, round.roundNo) : null;
       return {
         roundNo: round.roundNo,
         phase: round.phase,
@@ -92,23 +102,20 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
 
     async excludeParticipants(ids) {
       if (ids.length === 0) return;
-      const round = await activeRound();
       await tx.roundParticipant.updateMany({
-        where: { roundId: round.id, participantId: { in: ids } },
+        where: { roundId: await activeRoundId(), participantId: { in: ids } },
         data: { excluded: true },
       });
     },
 
     async setPhase(phase) {
-      const round = await activeRound();
-      await tx.round.update({ where: { id: round.id }, data: { phase } });
+      await tx.round.update({ where: { id: await activeRoundId() }, data: { phase } });
     },
 
     async saveDeck(deck) {
-      const round = await activeRound();
       await tx.masterDeck.create({
         data: {
-          roundId: round.id,
+          roundId: await activeRoundId(),
           effectiveRadiusKm: deck.effectiveRadiusKm,
           size: deck.size,
           generatedAt: new Date(deck.generatedAt),
@@ -137,9 +144,8 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
     },
 
     async saveNoMatch(fingerprint) {
-      const round = await activeRound();
       await tx.round.update({
-        where: { id: round.id },
+        where: { id: await activeRoundId() },
         data: { lastNoMatchFingerprint: fingerprint },
       });
     },
