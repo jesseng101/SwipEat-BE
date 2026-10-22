@@ -77,7 +77,7 @@ class MemoryStore implements DeckStore {
       caller: async (id) => {
         const inRound = this.round.participants.some((p) => p.participantId === id);
         if (!inRound && !this.extraMembers.has(id)) return null;
-        return { role: id === this.hostId ? ('HOST' as const) : ('GUEST' as const), inRound };
+        return { role: id === this.hostId ? ('HOST' as const) : ('GUEST' as const) };
       },
       round: async () => structuredClone(this.round),
       excludeParticipants: async (ids) => {
@@ -183,6 +183,21 @@ describe('generateDeck (T08)', () => {
       proceedWithSubmittedOnly: true,
     });
     expect(res).toMatchObject({ created: true, deck: null });
+  });
+
+  it('keeps deck null for an excluded Host on every later call', async () => {
+    const store = new MemoryStore([
+      person('h', { submitted: null }),
+      person('a'),
+      person('b'),
+      person('c'),
+    ]);
+    const { n } = notifier();
+    const deps = { store, notifier: n, now: () => NOW };
+    const first = await generateDeck(deps, 'X', 'h', { proceedWithSubmittedOnly: true });
+    const second = await generateDeck(deps, 'X', 'h', { proceedWithSubmittedOnly: true });
+    expect(first).toMatchObject({ created: true, deck: null });
+    expect(second).toMatchObject({ created: false, deck: null });
   });
 
   it('checks the identical-no-match fingerprint before the minimums', async () => {

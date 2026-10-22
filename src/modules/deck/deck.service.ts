@@ -48,12 +48,11 @@ export interface RoomState {
 
 /**
  * The caller as the room sees them NOW (contract 3.4, 5.1 step 5): the Host role is read from the
- * current room membership and never snapshotted at round start; `inRound` says whether they are
- * a current-round participant (a late-joining Host is not).
+ * current room membership and never snapshotted at round start. Round membership is NOT reported
+ * here: `planGeneration` derives it from `round.participants`, so an adapter cannot get it wrong.
  */
 export interface Caller {
   role: 'HOST' | 'GUEST';
-  inRound: boolean;
 }
 
 /** One transaction holding the row lock of the room. */
@@ -118,8 +117,11 @@ export function planGeneration(
 ): Plan {
   assertRoomAvailable(room, now);
   if (caller?.role !== 'HOST') throw notHost();
+  // In the round = listed in it and not excluded (late joiner or excluded at Proceed: deck null).
+  const member = round.participants.find((p) => p.participantId === callerId);
+  const inRound = member !== undefined && !member.excluded;
   if (round.phase === 'DECK_READY' && round.deck) {
-    return { kind: 'EXISTING', deck: caller.inRound ? round.deck : null };
+    return { kind: 'EXISTING', deck: inRound ? round.deck : null };
   }
   if (round.phase === 'GENERATING') throw generationInProgress();
   if (round.phase === 'NO_MATCH') throw criteriaUnchanged();
@@ -140,7 +142,7 @@ export function planGeneration(
   return {
     kind: 'GO',
     excludeIds,
-    callerInRound: caller.inRound && !excludeIds.includes(callerId),
+    callerInRound: inRound && !excludeIds.includes(callerId),
     room,
     roundNo: round.roundNo,
     excludedPlaceIds: round.excludedPlaceIds,
