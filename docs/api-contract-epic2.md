@@ -2,7 +2,7 @@
 
 |              |                                                                                                                                                                 |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.4.2 – 21 Oct 2026 (draft for review)                                                                                                                         |
+| **Version**  | v0.4.3 – 22 Oct 2026 (draft for review)                                                                                                                         |
 | **Owner**    | Nguyễn Anh Thy (Tech Lead) – task E2-T01                                                                                                                        |
 | **Scope**    | EPIC 2 – Rounds, personal criteria, group completion, Proceed, Cancel, Master Deck generation, no-match and recovery                                            |
 | **Based on** | BA Response of 12 Oct 2026 (baseline for Epic 2 Specification v1.1) – **wins over v1.0 where they differ**; Epic 2 Specification v1.0 (BR, FR, NFR, VE, BD ids) |
@@ -556,7 +556,7 @@ Any room participant may read it (Guests and waiting participants included – i
 
 Errors: guard (§5.1) incl. `CONTEXT_NOT_STARTED`. Same payload as `context:status-changed`.
 
-### 6.8 Generate Master Deck – `POST /api/v1/rooms/:roomCode/deck/generate` 🔒 ⏳ [T07 engine, T08 API] (UC-04, FR-21…FR-29, BA §4, §14, §15)
+### 6.8 Generate Master Deck – `POST /api/v1/rooms/:roomCode/deck/generate` 🔒 🚧 [T07 ✅ engine, T08 API] (UC-04, FR-21…FR-29, BA §4, §14, §15)
 
 Body (optional):
 
@@ -646,7 +646,7 @@ FE routing from the result:
 
 Exception: a Host with `inRound = false` may open `/room/:roomCode/status` explicitly (public status only) to use Proceed / Cancel (§3.4). Refresh and deep links still follow the table.
 
-### 6.10 Master Deck – `GET /api/v1/rooms/:roomCode/deck` 🔒 ⏳ [T08] (AC-05.5, FR-28, BA §13)
+### 6.10 Master Deck – `GET /api/v1/rooms/:roomCode/deck` 🔒 🚧 [T08] (AC-05.5, FR-28, BA §13)
 
 Response `200` → `{ "deck": MasterDeckDto }` – byte-for-byte the same for every current-round participant (BR-20, NFR-06).
 
@@ -818,3 +818,4 @@ Decisions 9–12 (v0.4.2) interpret the BA Response where it is silent. They are
 | 0.4.0   | 2026-10-13 | Aligned with the BA Response of 12 Oct: new supported values; round phases `COLLECTING/GENERATING/NO_MATCH/DECK_READY/CANCELLED`; separate criteria and connection status; Proceed with submitted participants (`proceedWithSubmittedOnly`, `NOT_ENOUGH_SUBMISSIONS`, `CONFIRMATION_REQUIRED`); late joiners allowed (`ROUND_IN_PROGRESS` removed, `NOT_ROUND_MEMBER` → `NOT_IN_CURRENT_ROUND`); `NO_MATCH` with `CRITERIA_UNCHANGED`; Cancel in `NO_MATCH`; Place Card snapshot; deck only to round participants; `excludedPlaceIds`; missing rating sorts last. |
 | 0.4.1   | 2026-10-19 | E2-T03 / E2-T07 implementation (no shape change): `GET /context/options` and the engine marked 🚧; `places` table, `PlaceProvider` and demo seed added; seed scenarios documented in `place-seed-scenarios.md`.                                                                                                                                                                                                                                                                                                                                                   |
 | 0.4.2   | 2026-10-21 | Tech Lead decisions §10.2 #9–12. Host actions (start, cancel, generate) follow the current room role and never return `NOT_IN_CURRENT_ROUND` (§3.4, §5, §5.1); Generate returns `{ deck: null }` to a Host outside the round (**FE: generate response schema must accept `deck: null`**); room availability re-checked first inside the generate lock (§6.8); a Host outside the round may open `/status` (§6.9). `VEGAN` ⊇ `VEGETARIAN` and effective-radius reading recorded; open question 1 (8 km) closed; demo-seed usage rule.                              |
+| 0.4.3   | 2026-10-22 | E2-T08 / E2-T16 implementation (no shape change): `POST /deck/generate` and `GET /deck` marked 🚧; generate runs as two transactions on the room row lock, emits `deck:generating`, `deck:ready`, `deck:no-match`, `deck:failed` and the matching `context:status-changed` events.                                                                                                                                                                                                                                                                                |
