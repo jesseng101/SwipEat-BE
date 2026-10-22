@@ -2,8 +2,10 @@
 // T08 – Generate Master Deck orchestration (API contract Epic 2, section 6.8).
 //
 // The rules (check order, exclusion, fingerprint, state transitions, failure rollback) live here
-// and talk to storage only through the `DeckStore` port. The Prisma adapter is added with the
-// Round / CriteriaRecord / MasterDeck tables of T02; until then the tests use an in-memory store.
+// and talk to storage only through the `DeckStore` port (`deck.store.prisma.ts` is the real
+// adapter; the unit tests use an in-memory store with a FIFO mutex standing in for the row lock).
+
+import { z } from 'zod';
 
 import {
   AppError,
@@ -12,6 +14,7 @@ import {
   generationFailed,
   generationInProgress,
   noMatchingPlaces,
+  validationError,
   notEnoughParticipants,
   notEnoughSubmissions,
   notHost,
@@ -149,25 +152,52 @@ export function planGeneration(
   };
 }
 
+const generateBodySchema = z.object({ proceedWithSubmittedOnly: z.boolean().optional() }).strict();
+
+/** Only a real boolean `true` counts while the state checks run; the shape is validated last. */
+function wantsProceed(body: unknown): boolean {
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    (body as { proceedWithSubmittedOnly?: unknown }).proceedWithSubmittedOnly === true
+  );
+}
+
+/** Contract 5.1 step 7: body validation runs after every state check. */
+function assertValidBody(body: unknown): void {
+  const parsed = generateBodySchema.safeParse(body ?? {});
+  if (parsed.success) return;
+  const details = parsed.error.issues.map((issue) => ({
+    field: String(issue.path[0] ?? 'body'),
+    rule: issue.code === 'unrecognized_keys' ? 'unknown_field' : 'invalid_type',
+  }));
+  throw validationError(details);
+}
+
 export async function generateDeck(
   deps: { store: DeckStore; notifier: DeckNotifier; now?: () => Date },
   roomCode: string,
   callerId: string,
-  body: { proceedWithSubmittedOnly?: boolean } = {},
+  body: unknown = {},
 ): Promise<GenerateDeckResult> {
   const { store, notifier } = deps;
   const now = deps.now ?? (() => new Date());
 
   // Tx 1: revalidate, exclude pending participants, mark GENERATING.
   const plan = await store.withRoomLock(roomCode, async (tx) => {
+    // Contract 5.1 order by construction: room (step 3) before round (step 4) before Host (step 5).
+    const room = await tx.room();
+    assertRoomAvailable(room, now());
+    const round = await tx.round();
     const planned = planGeneration(
-      await tx.round(),
-      await tx.room(),
+      round,
+      room,
       await tx.caller(callerId),
       callerId,
-      body.proceedWithSubmittedOnly === true,
+      wantsProceed(body),
       now(),
     );
+    assertValidBody(body);
     if (planned.kind === 'GO') {
       await tx.excludeParticipants(planned.excludeIds);
       await tx.setPhase('GENERATING');
@@ -177,7 +207,7 @@ export async function generateDeck(
   if (plan.kind === 'EXISTING') return { created: false, deck: plan.deck };
   notifier.generating(plan.roundNo, plan.excludeIds);
 
-  // Compute without a transaction.
+  // Compute: one short locked read of the submitted criteria, then the engine outside any transaction.
   let outcome: ReturnType<typeof generateMasterDeck>;
   try {
     const round = await store.withRoomLock(roomCode, (tx) => tx.round());
@@ -192,7 +222,12 @@ export async function generateDeck(
       places,
       excludedPlaceIds: plan.excludedPlaceIds,
     });
-  } catch {
+  } catch (error) {
+    console.error('[deck] generation failed while computing', {
+      roomCode,
+      roundNo: plan.roundNo,
+      error,
+    });
     return rollback(store, notifier, roomCode, plan.roundNo);
   }
 
@@ -227,10 +262,29 @@ export async function generateDeck(
     return { created: true, deck: plan.callerInRound ? result.deck : null };
   } catch (error) {
     if (error instanceof AppError) {
-      if (['NO_MATCHING_PLACES', 'ROOM_EXPIRED', 'ROOM_CLOSED'].includes(error.code)) throw error;
+      if (error.code === 'NO_MATCHING_PLACES') throw error;
+      if (error.code === 'ROOM_EXPIRED' || error.code === 'ROOM_CLOSED') {
+        // The room is gone (contract 6.8: 410, no deck). Release the round anyway so that
+        // /context/state never reports GENERATING for it. No deck:failed: the EPIC 1
+        // room:expired / room:closed events end every EPIC 2 screen.
+        await releaseRound(store, roomCode);
+        throw error;
+      }
     }
+    console.error('[deck] generation failed while saving', {
+      roomCode,
+      roundNo: plan.roundNo,
+      error,
+    });
     return rollback(store, notifier, roomCode, plan.roundNo);
   }
+}
+
+/** GENERATING -> COLLECTING; a no-op for any other phase. */
+async function releaseRound(store: DeckStore, roomCode: string): Promise<void> {
+  await store.withRoomLock(roomCode, async (tx) => {
+    if ((await tx.round()).phase === 'GENERATING') await tx.setPhase('COLLECTING');
+  });
 }
 
 async function rollback(
@@ -240,9 +294,7 @@ async function rollback(
   roundNo: number,
 ): Promise<never> {
   try {
-    await store.withRoomLock(roomCode, async (tx) => {
-      if ((await tx.round()).phase === 'GENERATING') await tx.setPhase('COLLECTING');
-    });
+    await releaseRound(store, roomCode);
   } finally {
     notifier.failed(roundNo);
   }

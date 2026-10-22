@@ -223,10 +223,7 @@ export async function loadContextState(
     criteriaStatus: callerCriteriaRecord ? callerCriteriaRecord.status : 'NOT_STARTED',
   };
 
-  const deckDto = deck ? toMasterDeckDto(deck) : null;
-  if (deckDto) {
-    deckDto.roundNo = round.roundNo;
-  }
+  const deckDto = deck ? toMasterDeckDto(deck, round.roundNo) : null;
 
   return buildContextState({
     round: stateRound,

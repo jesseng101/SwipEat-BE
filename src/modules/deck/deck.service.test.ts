@@ -311,5 +311,20 @@ describe('generateDeck (T08)', () => {
       'ROOM_EXPIRED',
     );
     expect(store.round.deck).toBeNull();
+    expect(store.round.phase).toBe('COLLECTING');
+  });
+
+  it('rejects a malformed body only after the state checks (409 first, 400 second)', async () => {
+    const pending = new MemoryStore([...four(), person('d', { submitted: null })]);
+    const { n } = notifier();
+    const bad = { proceedWithSubmittedOnly: 'true' };
+    expect(await code(generateDeck({ store: pending, notifier: n }, 'X', 'h', bad))).toBe(
+      'CONFIRMATION_REQUIRED',
+    );
+    const ok = new MemoryStore(four());
+    expect(await code(generateDeck({ store: ok, notifier: n }, 'X', 'h', bad))).toBe(
+      'VALIDATION_ERROR',
+    );
+    expect(ok.round.phase).toBe('COLLECTING');
   });
 });
