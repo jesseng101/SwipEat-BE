@@ -23,7 +23,16 @@ export interface LobbyEvent {
   newHostParticipantId?: string;
 }
 
+export type ParticipantChangeHook = (roomId: string, event: LobbyEvent) => Promise<void>;
+
+const participantChangeHooks: ParticipantChangeHook[] = [];
+
+export function registerParticipantChangeHook(hook: ParticipantChangeHook): void {
+  participantChangeHooks.push(hook);
+}
+
 export const lobbyEvents = {
+  registerParticipantChangeHook,
   async stateChanged(roomId: string, event: LobbyEvent): Promise<void> {
     try {
       const io = getIo();
@@ -35,6 +44,14 @@ export const lobbyEvents = {
         event.newHostParticipantId,
       );
       io.to(`room:${roomId}`).emit('lobby:state', state);
+
+      for (const hook of participantChangeHooks) {
+        try {
+          await hook(roomId, event);
+        } catch (hookErr) {
+          console.error(`[socket] Participant change hook error for room ${roomId}:`, hookErr);
+        }
+      }
     } catch (err) {
       console.error(`[socket] Failed to broadcast state for room ${roomId}:`, err);
     }

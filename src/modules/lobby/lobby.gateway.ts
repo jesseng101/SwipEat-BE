@@ -303,6 +303,7 @@ function registerConnectionHandler(io: AppServer) {
     void (async () => {
       try {
         await socket.join(`room:${roomId}`);
+        await socket.join(`participant:${participantId}`);
 
         const snapshot: LobbyStateDto = await buildLobbyState(roomId, 'SNAPSHOT');
         socket.emit('lobby:state', snapshot);

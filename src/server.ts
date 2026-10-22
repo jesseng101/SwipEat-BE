@@ -3,7 +3,12 @@ import { createServer } from 'node:http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { prisma } from './lib/prisma.js';
+import { syncContextOnParticipantChange } from './modules/context/context.service.js';
+import { registerParticipantChangeHook } from './modules/lobby/lobby.events.js';
 import { initSocket, stopExpiryJob } from './modules/lobby/lobby.gateway.js';
+
+// Hook up EPIC 2 context sync on lobby membership changes
+registerParticipantChangeHook(syncContextOnParticipantChange);
 
 const app = createApp();
 // HTTP server shared between Express and Socket.IO (api-contract §7.1)
