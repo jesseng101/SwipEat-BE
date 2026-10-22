@@ -1,9 +1,10 @@
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/app.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { prisma } from '../src/lib/prisma.js';
+import { prismaDeckStore } from '../src/modules/deck/deck.store.prisma.js';
 import { ensureSeedPlaces } from '../src/modules/place/place.seed.js';
 import { deleteRooms, insertParticipant, insertRoom } from './helpers/db.js';
 
@@ -76,6 +77,9 @@ async function readyRoom(size = 3, criteria: object = OPEN) {
 
 beforeAll(async () => {
   await ensureSeedPlaces();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 afterAll(async () => {
   await deleteRooms(created);
@@ -207,6 +211,90 @@ describe('POST /rooms/:roomCode/deck/generate (T08)', () => {
     const again = await generate(room.roomCode, host, { proceedWithSubmittedOnly: true });
     expect(again.status).toBe(200);
     expect(again.body.deck).toBeNull();
+  });
+});
+
+describe('generate under failure and races (T16)', () => {
+  /** Runs `hook` once, right after the criteria were read and before the engine runs (step 2). */
+  function duringCompute(hook: () => Promise<void>) {
+    const original = prismaDeckStore.loadCandidates.bind(prismaDeckStore);
+    vi.spyOn(prismaDeckStore, 'loadCandidates').mockImplementationOnce(async (area) => {
+      await hook();
+      return original(area);
+    });
+  }
+
+  it('room expiring mid generation: 410, no deck saved', async () => {
+    const { room, host } = await readyRoom();
+    duringCompute(async () => {
+      await prisma.room.update({
+        where: { id: room.id },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+    });
+    const res = await generate(room.roomCode, host);
+    expect(res.status).toBe(410);
+    expect(res.body.error.code).toBe('ROOM_EXPIRED');
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(0);
+  });
+
+  it('technical failure: 503, round back to COLLECTING, exclusions kept, retry works', async () => {
+    const ctx = await roomWith(4);
+    const { room, host, guests } = ctx;
+    await start(room.roomCode, host);
+    for (const m of [host, guests[0]!, guests[1]!]) await submit(room.roomCode, m, OPEN);
+
+    vi.spyOn(prismaDeckStore, 'loadCandidates').mockRejectedValueOnce(new Error('db down'));
+    const failed = await generate(room.roomCode, host, { proceedWithSubmittedOnly: true });
+    expect(failed.status).toBe(503);
+    expect(failed.body.error.code).toBe('GENERATION_FAILED');
+
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(round.phase).toBe('COLLECTING');
+    expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(0);
+    const pending = await prisma.roundParticipant.findFirstOrThrow({
+      where: { roundId: round.id, participantId: guests[2]!.id },
+    });
+    expect(pending.excluded).toBe(true);
+
+    const retry = await generate(room.roomCode, host);
+    expect(retry.status).toBe(201);
+  });
+
+  it('a participant leaving between the read and the save does not block the deck', async () => {
+    const { room, host, guests } = await readyRoom(4);
+    duringCompute(async () => {
+      await prisma.participant.delete({ where: { id: guests[2]!.id } });
+    });
+    const res = await generate(room.roomCode, host);
+    expect(res.status).toBe(201);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(1);
+  });
+
+  it('two Host tabs pressing Proceed at once exclude the pending guest once and save one deck', async () => {
+    const ctx = await roomWith(4);
+    const { room, host, guests } = ctx;
+    await start(room.roomCode, host);
+    for (const m of [host, guests[0]!, guests[1]!]) await submit(room.roomCode, m, OPEN);
+
+    const body = { proceedWithSubmittedOnly: true };
+    const [a, b] = await Promise.all([
+      generate(room.roomCode, host, body),
+      generate(room.roomCode, host, body),
+    ]);
+    for (const r of [a, b]) {
+      expect([200, 201, 409]).toContain(r.status);
+      if (r.status === 409) expect(r.body.error.code).toBe('GENERATION_IN_PROGRESS');
+    }
+    expect([a, b].some((r) => r.status === 201)).toBe(true);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(1);
+    const excluded = await prisma.roundParticipant.count({
+      where: { roundId: round.id, excluded: true },
+    });
+    expect(excluded).toBe(1);
   });
 });
 
