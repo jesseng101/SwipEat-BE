@@ -54,6 +54,18 @@ describe('buildContextStatus', () => {
     expect(s).toMatchObject({ canGenerate: true, requiresConfirmation: true, pendingCount: 1 });
   });
 
+  it('enables generation without confirmation when all submitted', () => {
+    const s = buildContextStatus(round, [host, p('g1'), p('g2')]);
+    expect(s).toMatchObject({
+      canGenerate: true,
+      requiresConfirmation: false,
+      totalCount: 3,
+      submittedCount: 3,
+      pendingCount: 0,
+      blockingReason: null,
+    });
+  });
+
   it('reports NO_MATCH_UNCHANGED and cannot generate outside COLLECTING', () => {
     const all = [host, p('g1'), p('g2')];
     expect(buildContextStatus({ ...round, noMatchUnchanged: true }, all).blockingReason).toBe(
@@ -65,7 +77,7 @@ describe('buildContextStatus', () => {
 
 describe('buildContextState', () => {
   const deck = { roundNo: 2 } as never;
-  const mine = { status: 'DRAFT' } as never;
+  const mine = { status: 'DRAFT', radiusKm: 5 } as never;
   it('returns the Lobby view with no round', () => {
     const s = buildContextState({
       round: null,
