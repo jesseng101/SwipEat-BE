@@ -1,0 +1,274 @@
+// T16: end-to-end scenarios with real Socket.IO clients, real HTTP routes and real Postgres.
+// Covers happy path, no match then revise, leaving below 3, parallel actions, privacy and
+// allergy safety. Nothing is mocked.
+
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+import request from 'supertest';
+import { io as connect, type Socket } from 'socket.io-client';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { prisma } from '../src/lib/prisma.js';
+import { initSocket, runExpiryJob, stopExpiryJob } from '../src/modules/lobby/lobby.gateway.js';
+import { ensureSeedPlaces } from '../src/modules/place/place.seed.js';
+import { deleteRooms } from './helpers/db.js';
+import {
+  IMPOSSIBLE,
+  OPEN,
+  app,
+  as,
+  created,
+  generate,
+  getDeck,
+  readyRoom,
+  roomWith,
+  start,
+  submit,
+  url,
+  type Member,
+} from './helpers/epic2.js';
+
+const server = createServer(app);
+let baseUrl = '';
+const sockets: Socket[] = [];
+
+interface Client {
+  member: Member;
+  socket: Socket;
+  events: { event: string; payload: unknown }[];
+  names: () => string[];
+}
+
+beforeAll(async () => {
+  await ensureSeedPlaces();
+  initSocket(server);
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  baseUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
+});
+
+afterEach(() => {
+  for (const s of sockets.splice(0)) s.disconnect();
+});
+
+afterAll(async () => {
+  stopExpiryJob();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await deleteRooms(created);
+});
+
+async function open(member: Member): Promise<Client> {
+  const socket = connect(baseUrl, { auth: { token: member.token }, transports: ['websocket'] });
+  sockets.push(socket);
+  const events: Client['events'] = [];
+  socket.onAny((event: string, payload: unknown) => events.push({ event, payload }));
+  await new Promise<void>((resolve, reject) => {
+    socket.once('connect', resolve);
+    socket.once('connect_error', reject);
+  });
+  // The server joins the channels asynchronously: wait for its first message.
+  await vi.waitFor(() => expect(events.some((e) => e.event === 'lobby:state')).toBe(true));
+  return { member, socket, events, names: () => events.map((e) => e.event) };
+}
+
+const count = (c: Client, event: string) => c.names().filter((n) => n === event).length;
+const CRITERIA_KEYS = ['allergies', 'dietary', 'radiusKm', 'budget', 'cuisines'];
+
+/** True when any object in `value` has a key that only a criteria record carries. */
+function leaksCriteria(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(leaksCriteria);
+  if (value && typeof value === 'object') {
+    return Object.entries(value).some(
+      ([k, v]) => (CRITERIA_KEYS.includes(k) && k !== 'cuisines') || leaksCriteria(v),
+    );
+  }
+  return false;
+}
+
+describe('happy path with real sockets', () => {
+  it('3 participants: start, submit, generate; each client gets one deck on its own channel', async () => {
+    const { room, host, guests, members } = await roomWith(3);
+    const clients = await Promise.all(members.map(open));
+
+    expect((await start(room.roomCode, host)).status).toBe(201);
+    for (const m of members) expect((await submit(room.roomCode, m, OPEN)).status).toBe(200);
+
+    const res = await generate(room.roomCode, host);
+    expect(res.status).toBe(201);
+
+    for (const c of clients) {
+      await vi.waitFor(() => expect(count(c, 'deck:ready')).toBe(1));
+      const ready = c.events.find((e) => e.event === 'deck:ready')!;
+      expect((ready.payload as { deck: unknown }).deck).toEqual(res.body.deck);
+      expect(count(c, 'deck:generating')).toBe(1);
+    }
+    // Same recovery afterwards, as a refreshing guest would do.
+    const again = await getDeck(room.roomCode, guests[0]!);
+    expect(again.body.deck).toEqual(res.body.deck);
+  });
+
+  it('privacy: nothing a client receives (events or API) carries another participant criteria', async () => {
+    const { room, host, guests, members } = await roomWith(3);
+    const clients = await Promise.all(members.map(open));
+    await start(room.roomCode, host);
+    const distinct = [
+      { ...OPEN, allergies: ['MILK'] },
+      { ...OPEN, allergies: ['EGGS'] },
+      { ...OPEN, allergies: ['SOY'] },
+    ];
+    for (const [i, m] of members.entries()) await submit(room.roomCode, m, distinct[i]!);
+    const res = await generate(room.roomCode, host);
+    expect(res.status).toBe(201);
+    for (const c of clients) await vi.waitFor(() => expect(count(c, 'deck:ready')).toBe(1));
+
+    for (const [i, c] of clients.entries()) {
+      for (const e of c.events) {
+        if (e.event === 'criteria:updated') {
+          // Own criteria only, and only ever on the owner's channel (contract 8.1).
+          const got = (e.payload as { criteria: { allergies: string[] } }).criteria;
+          expect(got.allergies).toEqual(distinct[i]!.allergies);
+        } else {
+          expect(leaksCriteria(e.payload), e.event).toBe(false);
+        }
+      }
+    }
+    // API: the group status never carries anyone's criteria values.
+    for (const m of [host, ...guests]) {
+      const status = await request(app).get(url(room.roomCode, '/context/status')).set(as(m));
+      expect(leaksCriteria(status.body)).toBe(false);
+    }
+    // The state endpoint shows only the caller's own criteria, nothing else of the kind.
+    for (const [i, m] of members.entries()) {
+      const state = await request(app).get(url(room.roomCode, '/context/state')).set(as(m));
+      expect(state.body.myCriteria.allergies).toEqual(distinct[i]!.allergies);
+      const rest: Record<string, unknown> = { ...state.body };
+      delete rest.myCriteria;
+      delete rest.deck;
+      expect(leaksCriteria(rest)).toBe(false);
+    }
+  });
+});
+
+describe('no match, revise, retry', () => {
+  it('no match notifies everyone; identical retry is refused; a revised set succeeds', async () => {
+    const { room, host, members } = await readyRoom(3, IMPOSSIBLE);
+    const clients = await Promise.all(members.map(open));
+
+    const first = await generate(room.roomCode, host);
+    expect(first.status).toBe(422);
+    for (const c of clients) await vi.waitFor(() => expect(count(c, 'deck:no-match')).toBe(1));
+
+    const same = await generate(room.roomCode, host);
+    expect(same.status).toBe(409);
+    expect(same.body.error.code).toBe('CRITERIA_UNCHANGED');
+
+    // Everybody revises; the set changed, so a new attempt is allowed.
+    for (const m of members) {
+      const put = await request(app)
+        .put(url(room.roomCode, '/context/criteria/me'))
+        .set(as(m))
+        .send({ ...OPEN, version: undefined });
+      expect([200, 409]).toContain(put.status); // saved or stale version; submit decides below
+      await submit(room.roomCode, m, OPEN);
+    }
+    const retry = await generate(room.roomCode, host);
+    expect(retry.status).toBe(201);
+    for (const c of clients) await vi.waitFor(() => expect(count(c, 'deck:ready')).toBe(1));
+  });
+});
+
+describe('leaving below the minimum', () => {
+  it('a participant leaves, 2 remain: generate is blocked and nothing is generated', async () => {
+    const { room, host, guests, members } = await readyRoom(3);
+    const leaver = guests[1]!;
+    const left = await request(app).delete(url(room.roomCode, '/participants/me')).set(as(leaver));
+    expect(left.status).toBe(204);
+    expect(members).toHaveLength(3);
+
+    const res = await generate(room.roomCode, host);
+    expect(res.status).toBe(409);
+    expect(['NOT_ENOUGH_PARTICIPANTS', 'NOT_ENOUGH_SUBMISSIONS']).toContain(res.body.error.code);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(0);
+  });
+});
+
+describe('concurrency over the real server', () => {
+  it('parallel generate from three Host tabs: one deck, one deck:ready per client', async () => {
+    const { room, host, members } = await readyRoom(3);
+    const clients = await Promise.all(members.map(open));
+
+    const results = await Promise.all([1, 2, 3].map(() => generate(room.roomCode, host)));
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses.filter((s) => s === 201)).toHaveLength(1);
+    for (const r of results) expect([201, 200, 409]).toContain(r.status);
+
+    for (const c of clients) await vi.waitFor(() => expect(count(c, 'deck:ready')).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    for (const c of clients) expect(count(c, 'deck:ready')).toBe(1);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(1);
+  });
+
+  it('the same participant submitting from three tabs leaves exactly one criteria record', async () => {
+    const { room, host, members } = await roomWith(3);
+    await start(room.roomCode, host);
+    const results = await Promise.all([1, 2, 3].map(() => submit(room.roomCode, host, OPEN)));
+    for (const r of results) expect([200, 409]).toContain(r.status);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(
+      await prisma.criteriaRecord.count({ where: { roundId: round.id, participantId: host.id } }),
+    ).toBe(1);
+    expect(members).toHaveLength(3);
+  });
+});
+
+describe('allergy safety', () => {
+  it('every place in the deck verifiably serves each submitted allergy', async () => {
+    const { room, host, members } = await roomWith(3);
+    await start(room.roomCode, host);
+    const allergies = ['CRUSTACEAN_SHELLFISH', 'FISH'];
+    for (const m of members) await submit(room.roomCode, m, { ...OPEN, allergies });
+    const res = await generate(room.roomCode, host);
+
+    if (res.status === 201) {
+      for (const p of res.body.deck.places as { placeId: string }[]) {
+        const row = await prisma.place.findUniqueOrThrow({ where: { id: p.placeId } });
+        for (const a of allergies) expect(row.allergenAccommodationTags).toContain(a);
+      }
+    } else {
+      expect(res.status).toBe(422); // unknown is unsafe: no deck rather than a risky one
+    }
+  });
+});
+
+describe('room expiry (T09)', () => {
+  it('the expiry job ends every Epic 2 screen, and old rooms take criteria and deck with them', async () => {
+    const { room, host, members } = await readyRoom(3);
+    expect((await generate(room.roomCode, host)).status).toBe(201);
+    const clients = await Promise.all(members.map(open));
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+
+    await prisma.room.update({
+      where: { id: room.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    await runExpiryJob();
+    for (const c of clients) await vi.waitFor(() => expect(count(c, 'room:expired')).toBe(1));
+
+    // Still within the retention window: data stays, but every read endpoint answers 410.
+    expect(
+      (await request(app).get(url(room.roomCode, '/context/state')).set(as(host))).status,
+    ).toBe(410);
+    expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(1);
+
+    // After the retention window the cleanup removes the room and everything scoped to it.
+    const longAgo = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
+    await prisma.room.update({ where: { id: room.id }, data: { expiresAt: longAgo } });
+    await runExpiryJob();
+    expect(await prisma.room.count({ where: { id: room.id } })).toBe(0);
+    expect(await prisma.criteriaRecord.count({ where: { roundId: round.id } })).toBe(0);
+    expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(0);
+    expect(await prisma.round.count({ where: { id: round.id } })).toBe(0);
+  });
+});
