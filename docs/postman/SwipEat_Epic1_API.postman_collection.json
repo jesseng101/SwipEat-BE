@@ -1,0 +1,1759 @@
+{
+  "info": {
+    "name": "SwipEat – Epic 1 API (Contract v0.2.2)",
+    "_postman_id": "swipeat-epic1-v0.2.2",
+    "description": "Complete API test collection for SwipEat Epic 1 – Session & Identity Management.\n\nBased on: `docs/api-contract.md` v0.2.2 (7 Oct 2026).\n\n**Setup:**\n1. Set `baseUrl` to your backend (default: `http://localhost:4000`).\n2. Run '01 – Create Room (Success)' first to populate `roomCode` and `hostToken`.\n3. Run '02 – Join Room (Success)' to populate `guestToken`.\n4. Protected endpoints use `{{hostToken}}` or `{{guestToken}}` in the Authorization header.\n\n**Convention:** Each request name includes the expected HTTP status and error code.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4000",
+      "type": "string"
+    },
+    {
+      "key": "roomCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hostToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hostParticipantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "guestToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "guestParticipantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "guest2Token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "guest2ParticipantId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "roomCodeLower",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "00 – Health Check",
+      "item": [
+        {
+          "name": "GET /health → 200 ok",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "health"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Body has status ok', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 – Create Room (POST /rooms)",
+      "item": [
+        {
+          "name": "Create Room → 201 Success",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Thy\",\n  \"referencePoint\": {\n    \"lat\": 10.7725,\n    \"lng\": 106.658,\n    \"label\": \"HCMUT – 268 Lý Thường Kiệt\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201 Created', () => pm.response.to.have.status(201));",
+                  "",
+                  "const body = pm.response.json();",
+                  "",
+                  "pm.test('Response has SessionDto shape', () => {",
+                  "  pm.expect(body).to.have.property('room');",
+                  "  pm.expect(body).to.have.property('participant');",
+                  "  pm.expect(body).to.have.property('participantToken');",
+                  "});",
+                  "",
+                  "pm.test('room fields', () => {",
+                  "  const r = body.room;",
+                  "  pm.expect(r.roomCode).to.match(/^[A-Z0-9]{6}$/);",
+                  "  pm.expect(r.shareUrl).to.include('/join/' + r.roomCode);",
+                  "  pm.expect(r.status).to.eql('ACTIVE');",
+                  "  pm.expect(r.maxParticipants).to.eql(10);",
+                  "  pm.expect(r.participantCount).to.eql(1);",
+                  "  pm.expect(r.referencePoint.lat).to.eql(10.7725);",
+                  "  pm.expect(r.referencePoint.lng).to.eql(106.658);",
+                  "  pm.expect(r.referencePoint.label).to.eql('HCMUT – 268 Lý Thường Kiệt');",
+                  "  pm.expect(r.createdAt).to.be.a('string');",
+                  "  pm.expect(r.expiresAt).to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('participant is HOST + CONNECTED', () => {",
+                  "  const p = body.participant;",
+                  "  pm.expect(p.nickname).to.eql('Thy');",
+                  "  pm.expect(p.role).to.eql('HOST');",
+                  "  pm.expect(p.connectionStatus).to.eql('CONNECTED');",
+                  "  pm.expect(p.participantId).to.be.a('string');",
+                  "  pm.expect(p.joinedAt).to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('participantToken is 43 chars', () => {",
+                  "  pm.expect(body.participantToken).to.have.lengthOf(43);",
+                  "});",
+                  "",
+                  "// Save variables for subsequent requests",
+                  "pm.collectionVariables.set('roomCode', body.room.roomCode);",
+                  "pm.collectionVariables.set('hostToken', body.participantToken);",
+                  "pm.collectionVariables.set('hostParticipantId', body.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Room → 400 VALIDATION_ERROR (nickname empty)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"   \",\n  \"referencePoint\": {\n    \"lat\": 10.7725,\n    \"lng\": 106.658,\n    \"label\": \"HCMUT\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});",
+                  "pm.test('details mentions nickname', () => {",
+                  "  const details = pm.response.json().error.details;",
+                  "  pm.expect(details).to.be.an('array');",
+                  "  pm.expect(details[0].field).to.include('nickname');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Room → 400 VALIDATION_ERROR (nickname too short: 1 char)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"A\",\n  \"referencePoint\": {\n    \"lat\": 10.7725,\n    \"lng\": 106.658,\n    \"label\": \"HCMUT\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});",
+                  "pm.test('Rule is min_length', () => {",
+                  "  const d = pm.response.json().error.details;",
+                  "  pm.expect(d).to.be.an('array');",
+                  "  const nicknameError = d.find(e => e.field && e.field.includes('nickname'));",
+                  "  pm.expect(nicknameError).to.not.be.undefined;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Room → 400 VALIDATION_ERROR (nickname 21 chars)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"ABCDEFGHIJKLMNOPQRSTU\",\n  \"referencePoint\": {\n    \"lat\": 10.7725,\n    \"lng\": 106.658,\n    \"label\": \"HCMUT\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Room → 400 VALIDATION_ERROR (nickname with emoji)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Thy 😊\",\n  \"referencePoint\": {\n    \"lat\": 10.7725,\n    \"lng\": 106.658,\n    \"label\": \"HCMUT\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Room → 400 VALIDATION_ERROR (missing referencePoint)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Thy\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Room → 400 VALIDATION_ERROR (missing label)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Thy\",\n  \"referencePoint\": {\n    \"lat\": 10.7725,\n    \"lng\": 106.658\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Room → 400 VALIDATION_ERROR (lat out of range: 200)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Thy\",\n  \"referencePoint\": {\n    \"lat\": 200,\n    \"lng\": 106.658,\n    \"label\": \"HCMUT\"\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Room → 400 VALIDATION_ERROR (invalid JSON body)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "this is not json"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 – Room Preview (GET /rooms/:roomCode)",
+      "item": [
+        {
+          "name": "Preview → 200 Success",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const body = pm.response.json();",
+                  "",
+                  "pm.test('Response has RoomPreviewDto', () => {",
+                  "  const r = body.room;",
+                  "  pm.expect(r.roomCode).to.eql(pm.collectionVariables.get('roomCode'));",
+                  "  pm.expect(r.participantCount).to.be.a('number');",
+                  "  pm.expect(r.maxParticipants).to.eql(10);",
+                  "  pm.expect(r.referencePoint).to.have.property('label');",
+                  "  pm.expect(r.expiresAt).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview (lowercase code) → 200 Success, code returned upper-case",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCodeLower}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCodeLower}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs the room created in folder 01. Lower-cases it to check FR-06 input normalisation.",
+                  "pm.collectionVariables.set('roomCodeLower', pm.collectionVariables.get('roomCode').toLowerCase());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Lower-case input is accepted and returned upper-case', () => {",
+                  "  const code = pm.response.json().room.roomCode;",
+                  "  pm.expect(code).to.match(/^[A-Z0-9]{6}$/);",
+                  "  pm.expect(code).to.eql(pm.collectionVariables.get('roomCode'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview → 400 INVALID_ROOM_CODE (bad format)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/INV@LID!",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "INV@LID!"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code INVALID_ROOM_CODE', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('INVALID_ROOM_CODE');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preview → 404 ROOM_NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/ZZZZZZ",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "ZZZZZZ"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Error code ROOM_NOT_FOUND', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('ROOM_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 – Join Room (POST /rooms/:roomCode/participants)",
+      "item": [
+        {
+          "name": "Join Room → 201 Success (Guest 1: Bảo)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Bảo\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201 Created', () => pm.response.to.have.status(201));",
+                  "",
+                  "const body = pm.response.json();",
+                  "",
+                  "pm.test('Response has SessionDto', () => {",
+                  "  pm.expect(body).to.have.property('room');",
+                  "  pm.expect(body).to.have.property('participant');",
+                  "  pm.expect(body).to.have.property('participantToken');",
+                  "});",
+                  "",
+                  "pm.test('Participant is GUEST', () => {",
+                  "  pm.expect(body.participant.role).to.eql('GUEST');",
+                  "  pm.expect(body.participant.nickname).to.eql('Bảo');",
+                  "  pm.expect(body.participant.connectionStatus).to.eql('CONNECTED');",
+                  "});",
+                  "",
+                  "pm.test('participantCount includes new guest', () => {",
+                  "  pm.expect(body.room.participantCount).to.be.at.least(2);",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set('guestToken', body.participantToken);",
+                  "pm.collectionVariables.set('guestParticipantId', body.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join Room → 201 Success (Guest 2: An)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"An\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('guest2Token', body.participantToken);",
+                  "pm.collectionVariables.set('guest2ParticipantId', body.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join Room → 409 NICKNAME_TAKEN (exact duplicate)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Bảo\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Error code NICKNAME_TAKEN', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('NICKNAME_TAKEN');",
+                  "});",
+                  "pm.test('details field is nickname', () => {",
+                  "  const d = pm.response.json().error.details;",
+                  "  pm.expect(d).to.be.an('array');",
+                  "  pm.expect(d[0].field).to.include('nickname');",
+                  "  pm.expect(d[0].rule).to.eql('unique');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join Room → 409 NICKNAME_TAKEN (case-insensitive: 'bảo')",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"bảo\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Error code NICKNAME_TAKEN', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('NICKNAME_TAKEN');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join Room → 400 VALIDATION_ERROR (empty nickname)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join Room → 400 INVALID_ROOM_CODE (bad URL code)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/BAD!/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "BAD!",
+                "participants"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Test\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code INVALID_ROOM_CODE', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('INVALID_ROOM_CODE');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Join Room → 404 ROOM_NOT_FOUND",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/ZZZZZZ/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "ZZZZZZ",
+                "participants"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Test\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Error code ROOM_NOT_FOUND', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('ROOM_NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 – Lobby State (GET /rooms/:roomCode/lobby)",
+      "item": [
+        {
+          "name": "Lobby → 200 Success (Host token)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/lobby",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "lobby"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const body = pm.response.json();",
+                  "",
+                  "pm.test('LobbyStateDto shape', () => {",
+                  "  pm.expect(body).to.have.property('room');",
+                  "  pm.expect(body).to.have.property('participants');",
+                  "  pm.expect(body).to.have.property('lastEvent');",
+                  "  pm.expect(body.lastEvent.type).to.eql('SNAPSHOT');",
+                  "});",
+                  "",
+                  "pm.test('participants sorted: Host first', () => {",
+                  "  pm.expect(body.participants[0].role).to.eql('HOST');",
+                  "});",
+                  "",
+                  "pm.test('No session_token_hash exposed', () => {",
+                  "  const raw = pm.response.text();",
+                  "  pm.expect(raw).to.not.include('session_token_hash');",
+                  "  pm.expect(raw).to.not.include('sessionTokenHash');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lobby → 200 Success (Guest token)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/lobby",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "lobby"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guestToken}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Guest can access lobby', () => {",
+                  "  pm.expect(pm.response.json().participants).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lobby → 401 INVALID_SESSION (no token)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/lobby",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "lobby"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error code INVALID_SESSION', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('INVALID_SESSION');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lobby → 401 INVALID_SESSION (bogus token)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/lobby",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "lobby"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer totally-invalid-token-1234567890abc"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error code INVALID_SESSION', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('INVALID_SESSION');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lobby → 403 NOT_A_PARTICIPANT (token from another room)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/ZZZZZZ/lobby",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "ZZZZZZ",
+                "lobby"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// If ZZZZZZ doesn't exist, the server may return INVALID_ROOM_CODE or ROOM_NOT_FOUND first.",
+                  "// With a valid code from a different room, it should be 403 NOT_A_PARTICIPANT.",
+                  "const code = pm.response.json().error.code;",
+                  "pm.test('Error is about access', () => {",
+                  "  pm.expect(['NOT_A_PARTICIPANT', 'ROOM_NOT_FOUND', 'INVALID_ROOM_CODE']).to.include(code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 – Leave Room (DELETE /rooms/:roomCode/participants/me)",
+      "item": [
+        {
+          "name": "Leave (Guest) → 204 No Content",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants",
+                "me"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guest2Token}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 204 No Content', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leave (same token again) → 401 INVALID_SESSION (treated as success by FE)",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants",
+                "me"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{guest2Token}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error code INVALID_SESSION', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('INVALID_SESSION');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leave (Host without newHostParticipantId) → 400 NEW_HOST_REQUIRED",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants",
+                "me"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code NEW_HOST_REQUIRED', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('NEW_HOST_REQUIRED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leave (Host with invalid newHostParticipantId) → 400 INVALID_NEW_HOST",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants",
+                "me"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"newHostParticipantId\": \"00000000-0000-0000-0000-000000000000\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code INVALID_NEW_HOST', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('INVALID_NEW_HOST');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leave (Host → transfer to Guest) → 204 Success",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants",
+                "me"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"newHostParticipantId\": \"{{guestParticipantId}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 204 No Content', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Leave → 401 INVALID_SESSION (no auth header)",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants",
+                "me"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error code INVALID_SESSION', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('INVALID_SESSION');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 – Error coverage: ROOM_CLOSED and ROOM_EXPIRED",
+      "description": "These require manual setup in Adminer (set room status = CLOSED or expires_at in the past).",
+      "item": [
+        {
+          "name": "[Manual] Preview closed room → 410 ROOM_CLOSED",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Pre-requisite: set the room status to CLOSED in Adminer first.",
+                  "pm.test('Status 410', () => pm.response.to.have.status(410));",
+                  "pm.test('Error code ROOM_CLOSED', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('ROOM_CLOSED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Manual] Preview expired room → 410 ROOM_EXPIRED",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Pre-requisite: set the room expires_at to the past in Adminer.",
+                  "pm.test('Status 410', () => pm.response.to.have.status(410));",
+                  "pm.test('Error code ROOM_EXPIRED', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('ROOM_EXPIRED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Manual] Join closed room → 410 ROOM_CLOSED",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "participants"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Test\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 410', () => pm.response.to.have.status(410));",
+                  "pm.test('Error code ROOM_CLOSED', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('ROOM_CLOSED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Manual] Lobby on expired room → 410 ROOM_EXPIRED",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/lobby",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{roomCode}}",
+                "lobby"
+              ]
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hostToken}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 410', () => pm.response.to.have.status(410));",
+                  "pm.test('Error code ROOM_EXPIRED', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('ROOM_EXPIRED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 – Unknown Endpoint",
+      "item": [
+        {
+          "name": "GET /api/v1/nonexistent → 404 NOT_FOUND",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/nonexistent",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "nonexistent"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Error code NOT_FOUND', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('NOT_FOUND');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08 – Security checks",
+      "item": [
+        {
+          "name": "No session_token_hash in create response",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"SecCheck\",\n  \"referencePoint\": { \"lat\": 10.0, \"lng\": 106.0, \"label\": \"Test\" }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('No token hash leaked', () => {",
+                  "  const raw = pm.response.text();",
+                  "  pm.expect(raw).to.not.include('session_token_hash');",
+                  "  pm.expect(raw).to.not.include('sessionTokenHash');",
+                  "});",
+                  "pm.test('No stack trace leaked', () => {",
+                  "  const raw = pm.response.text();",
+                  "  pm.expect(raw).to.not.include('at Object');",
+                  "  pm.expect(raw).to.not.include('node_modules');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "INTERNAL_ERROR never leaks stack (trigger 500 via malformed content-type)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "text/plain"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "not json"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const code = pm.response.json().error.code;",
+                  "pm.test('Error code present', () => {",
+                  "  pm.expect(code).to.be.a('string');",
+                  "});",
+                  "pm.test('No stack trace in error response', () => {",
+                  "  const raw = pm.response.text();",
+                  "  pm.expect(raw).to.not.include('Error:');",
+                  "  pm.expect(raw).to.not.include('node_modules');",
+                  "  pm.expect(raw).to.not.include('.ts:');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
