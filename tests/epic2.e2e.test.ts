@@ -162,15 +162,13 @@ describe('no match, revise, retry', () => {
     expect(same.status).toBe(409);
     expect(same.body.error.code).toBe('CRITERIA_UNCHANGED');
 
-    // Everybody revises; the set changed, so a new attempt is allowed.
-    for (const m of members) {
-      const put = await request(app)
-        .put(url(room.roomCode, '/context/criteria/me'))
-        .set(as(m))
-        .send({ ...OPEN, version: undefined });
-      expect([200, 409]).toContain(put.status); // saved or stale version; submit decides below
-      await submit(room.roomCode, m, OPEN);
-    }
+    // One participant revises (contract 6.6: differing values reopen the round); the set changed.
+    const revised = await submit(room.roomCode, members[0]!, OPEN);
+    expect(revised.status).toBe(200);
+    const reopened = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(reopened.phase).toBe('COLLECTING');
+    for (const m of members.slice(1))
+      expect((await submit(room.roomCode, m, OPEN)).status).toBe(200);
     const retry = await generate(room.roomCode, host);
     expect(retry.status).toBe(201);
     for (const c of clients) await vi.waitFor(() => expect(count(c, 'deck:ready')).toBe(1));
@@ -179,15 +177,14 @@ describe('no match, revise, retry', () => {
 
 describe('leaving below the minimum', () => {
   it('a participant leaves, 2 remain: generate is blocked and nothing is generated', async () => {
-    const { room, host, guests, members } = await readyRoom(3);
+    const { room, host, guests } = await readyRoom(3);
     const leaver = guests[1]!;
     const left = await request(app).delete(url(room.roomCode, '/participants/me')).set(as(leaver));
     expect(left.status).toBe(204);
-    expect(members).toHaveLength(3);
 
     const res = await generate(room.roomCode, host);
     expect(res.status).toBe(409);
-    expect(['NOT_ENOUGH_PARTICIPANTS', 'NOT_ENOUGH_SUBMISSIONS']).toContain(res.body.error.code);
+    expect(res.body.error.code).toBe('NOT_ENOUGH_PARTICIPANTS');
     const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
     expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(0);
   });
@@ -199,9 +196,12 @@ describe('concurrency over the real server', () => {
     const clients = await Promise.all(members.map(open));
 
     const results = await Promise.all([1, 2, 3].map(() => generate(room.roomCode, host)));
-    const statuses = results.map((r) => r.status).sort();
-    expect(statuses.filter((s) => s === 201)).toHaveLength(1);
-    for (const r of results) expect([201, 200, 409]).toContain(r.status);
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    for (const r of results.filter((r) => r.status !== 201)) {
+      // Either it waited for the winner (the existing deck) or it saw the round generating.
+      if (r.status === 409) expect(r.body.error.code).toBe('GENERATION_IN_PROGRESS');
+      else expect(r.status).toBe(200);
+    }
 
     for (const c of clients) await vi.waitFor(() => expect(count(c, 'deck:ready')).toBe(1));
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -211,15 +211,14 @@ describe('concurrency over the real server', () => {
   });
 
   it('the same participant submitting from three tabs leaves exactly one criteria record', async () => {
-    const { room, host, members } = await roomWith(3);
+    const { room, host } = await roomWith(3);
     await start(room.roomCode, host);
     const results = await Promise.all([1, 2, 3].map(() => submit(room.roomCode, host, OPEN)));
-    for (const r of results) expect([200, 409]).toContain(r.status);
+    for (const r of results) expect(r.status).toBe(200);
     const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
     expect(
       await prisma.criteriaRecord.count({ where: { roundId: round.id, participantId: host.id } }),
     ).toBe(1);
-    expect(members).toHaveLength(3);
   });
 });
 
@@ -231,14 +230,22 @@ describe('allergy safety', () => {
     for (const m of members) await submit(room.roomCode, m, { ...OPEN, allergies });
     const res = await generate(room.roomCode, host);
 
-    if (res.status === 201) {
-      for (const p of res.body.deck.places as { placeId: string }[]) {
-        const row = await prisma.place.findUniqueOrThrow({ where: { id: p.placeId } });
-        for (const a of allergies) expect(row.allergenAccommodationTags).toContain(a);
-      }
-    } else {
-      expect(res.status).toBe(422); // unknown is unsafe: no deck rather than a risky one
+    // The scenario must really produce a deck, otherwise the loop below proves nothing.
+    expect(res.status).toBe(201);
+    const deckIds = (res.body.deck.places as { placeId: string }[]).map((p) => p.placeId);
+    expect(deckIds.length).toBeGreaterThan(0);
+    for (const id of deckIds) {
+      const row = await prisma.place.findUniqueOrThrow({ where: { id } });
+      for (const a of allergies) expect(row.allergenAccommodationTags).toContain(a);
     }
+    // And the exclusion is real: places that do not verifiably serve both exist, yet none is in the deck.
+    const unsafe = await prisma.place.findMany({
+      where: { NOT: { allergenAccommodationTags: { hasEvery: allergies } } },
+      select: { id: true },
+    });
+    expect(unsafe.length).toBeGreaterThan(0);
+    const unsafeIds = new Set(unsafe.map((p) => p.id));
+    expect(deckIds.some((id) => unsafeIds.has(id))).toBe(false);
   });
 });
 
