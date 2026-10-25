@@ -4,10 +4,9 @@
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { hashToken } from '../src/lib/crypto.js';
 import { prisma } from '../src/lib/prisma.js';
 import { ensureSeedPlaces } from '../src/modules/place/place.seed.js';
-import { deleteRooms, insertParticipant } from './helpers/db.js';
+import { deleteRooms } from './helpers/db.js';
 import { app, as, created, generate, getDeck, readyRoom, url } from './helpers/epic2.js';
 
 beforeAll(async () => {
@@ -68,12 +67,15 @@ describe('several clients after the deck is ready', () => {
   it('a late joiner has no deck in state or GET /deck, while members still do', async () => {
     const { room, host, guests } = await readyRoom(3);
     await generate(room.roomCode, host);
-    const late = await insertParticipant(room.id, 'Late', { role: 'GUEST' });
-    await prisma.participant.update({
-      where: { id: late.id },
-      data: { sessionTokenHash: hashToken('late-token') },
-    });
-    const lateMember = { id: late.id, token: 'late-token' };
+    // Through the real join route: the round is already running, so this is a late joiner.
+    const joined = await request(app)
+      .post(`/api/v1/rooms/${room.roomCode}/participants`)
+      .send({ nickname: 'Late Joiner' });
+    expect(joined.status).toBe(201);
+    const lateMember = {
+      id: joined.body.participant.participantId as string,
+      token: joined.body.participantToken as string,
+    };
 
     const s = await state(room.roomCode, lateMember);
     expect(s.status).toBe(200);

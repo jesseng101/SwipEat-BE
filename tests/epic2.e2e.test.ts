@@ -10,6 +10,8 @@ import { io as connect, type Socket } from 'socket.io-client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '../src/lib/prisma.js';
+import { syncContextOnParticipantChange } from '../src/modules/context/context.service.js';
+import { registerParticipantChangeHook } from '../src/modules/lobby/lobby.events.js';
 import { initSocket, runExpiryJob, stopExpiryJob } from '../src/modules/lobby/lobby.gateway.js';
 import { ensureSeedPlaces } from '../src/modules/place/place.seed.js';
 import { deleteRooms } from './helpers/db.js';
@@ -42,6 +44,8 @@ interface Client {
 
 beforeAll(async () => {
   await ensureSeedPlaces();
+  // Same wiring as src/server.ts: membership changes feed the EPIC 2 status.
+  registerParticipantChangeHook(syncContextOnParticipantChange);
   initSocket(server);
   await new Promise<void>((resolve) => server.listen(0, resolve));
   baseUrl = `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -78,9 +82,7 @@ const CRITERIA_KEYS = ['allergies', 'dietary', 'radiusKm', 'budget', 'cuisines']
 function leaksCriteria(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(leaksCriteria);
   if (value && typeof value === 'object') {
-    return Object.entries(value).some(
-      ([k, v]) => (CRITERIA_KEYS.includes(k) && k !== 'cuisines') || leaksCriteria(v),
-    );
+    return Object.entries(value).some(([k, v]) => CRITERIA_KEYS.includes(k) || leaksCriteria(v));
   }
   return false;
 }
@@ -142,9 +144,43 @@ describe('happy path with real sockets', () => {
       const state = await request(app).get(url(room.roomCode, '/context/state')).set(as(m));
       expect(state.body.myCriteria.allergies).toEqual(distinct[i]!.allergies);
       const rest: Record<string, unknown> = { ...state.body };
-      delete rest.myCriteria;
-      delete rest.deck;
+      delete rest.myCriteria; // the caller's own, asserted above
       expect(leaksCriteria(rest)).toBe(false);
+    }
+  });
+});
+
+describe('people outside the round never get the deck (contract 8.1, AC-10.2)', () => {
+  it('a late joiner and a participant excluded at Proceed get status events but no deck:ready', async () => {
+    const { room, host, guests } = await roomWith(4);
+    await start(room.roomCode, host);
+    const pending = guests[2]!; // never submits: excluded at Proceed
+    for (const m of [host, guests[0]!, guests[1]!]) await submit(room.roomCode, m, OPEN);
+
+    // Late joiner through the real join route while the round is already running.
+    const joined = await request(app)
+      .post(`/api/v1/rooms/${room.roomCode}/participants`)
+      .send({ nickname: 'Late Joiner' });
+    expect(joined.status).toBe(201);
+    const late: Member = {
+      id: joined.body.participant.participantId,
+      token: joined.body.participantToken,
+    };
+
+    const [inRound, pendingClient, lateClient] = await Promise.all([
+      open(host),
+      open(pending),
+      open(late),
+    ]);
+    const res = await generate(room.roomCode, host, { proceedWithSubmittedOnly: true });
+    expect(res.status).toBe(201);
+
+    await vi.waitFor(() => expect(count(inRound, 'deck:ready')).toBe(1));
+    for (const outsider of [pendingClient, lateClient]) {
+      await vi.waitFor(() => expect(count(outsider, 'context:status-changed')).toBeGreaterThan(0));
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(count(outsider, 'deck:ready')).toBe(0);
+      expect(JSON.stringify(outsider.events)).not.toContain(res.body.deck.generatedAt);
     }
   });
 });
@@ -179,8 +215,18 @@ describe('leaving below the minimum', () => {
   it('a participant leaves, 2 remain: generate is blocked and nothing is generated', async () => {
     const { room, host, guests } = await readyRoom(3);
     const leaver = guests[1]!;
+    const hostClient = await open(host);
     const left = await request(app).delete(url(room.roomCode, '/participants/me')).set(as(leaver));
     expect(left.status).toBe(204);
+    await vi.waitFor(() => {
+      const left = hostClient.events.filter((e) => e.event === 'context:status-changed');
+      const last = left.at(-1)?.payload as {
+        status: { blockingReason: string | null };
+        lastEvent: { type: string };
+      };
+      expect(last.lastEvent.type).toBe('PARTICIPANT_LEFT');
+      expect(last.status.blockingReason).toBe('TOO_FEW_PARTICIPANTS');
+    });
 
     const res = await generate(room.roomCode, host);
     expect(res.status).toBe(409);
@@ -249,6 +295,9 @@ describe('allergy safety', () => {
   });
 });
 
+// runExpiryJob() is global: it also flips any other past-due ACTIVE room in the shared test DB.
+// That is harmless today (other files only expect ROOM_EXPIRED for past-due rooms), but keep it in
+// mind when adding tests that depend on a past-due room staying ACTIVE.
 describe('room expiry (T09)', () => {
   it('the expiry job ends every Epic 2 screen, and old rooms take criteria and deck with them', async () => {
     const { room, host, members } = await readyRoom(3);
