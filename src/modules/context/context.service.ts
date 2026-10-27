@@ -210,6 +210,7 @@ export async function loadContextState(
     phase: round.phase,
     startedAt: round.startedAt.toISOString(),
     noMatchUnchanged,
+    inclusionLocked: round.includedLockedAt !== null,
   };
 
   const callerStateParticipant: StateParticipant = {
@@ -292,6 +293,7 @@ export async function loadContextStatus(room: Room, round: Round): Promise<Conte
     phase: round.phase,
     startedAt: round.startedAt.toISOString(),
     noMatchUnchanged,
+    inclusionLocked: round.includedLockedAt !== null,
   };
 
   return buildContextStatus(stateRound, stateParticipants);

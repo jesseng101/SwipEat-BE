@@ -51,6 +51,7 @@ class MemoryStore implements DeckStore {
       phase,
       excludedPlaceIds: [],
       lastNoMatchFingerprint: null,
+      inclusionLocked: false,
       participants,
       deck: null,
     };
@@ -83,6 +84,9 @@ class MemoryStore implements DeckStore {
       excludeParticipants: async (ids) => {
         for (const p of this.round.participants)
           if (ids.includes(p.participantId)) p.excluded = true;
+      },
+      lockInclusion: async () => {
+        this.round.inclusionLocked = true;
       },
       setPhase: async (phase) => {
         this.round.phase = phase;
@@ -281,6 +285,30 @@ describe('generateDeck (T08)', () => {
     store.round.participants[1]!.criteriaVersion = 2;
     store.candidates = SEED_PLACES;
     expect(await code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h'))).toBe('OK');
+  });
+
+  it('locks the Included set on the first generate; no second Proceed after a no match (BR-08)', async () => {
+    const store = new MemoryStore([...four(), person('d', { submitted: null })]);
+    store.candidates = [];
+    const { n } = notifier();
+    const deps = { store, notifier: n, now: () => NOW };
+    const proceed = { proceedWithSubmittedOnly: true };
+    expect(await code(generateDeck(deps, 'X', 'h', proceed))).toBe('NO_MATCHING_PLACES');
+    expect(store.round.inclusionLocked).toBe(true);
+
+    // An Included Participant edits after the no match (record back to DRAFT, round reopened).
+    store.round.phase = 'COLLECTING';
+    store.round.participants[1] = person('a', { submitted: null, criteriaVersion: 2 });
+    expect(await code(generateDeck(deps, 'X', 'h', proceed))).toBe('NOT_ENOUGH_SUBMISSIONS');
+    expect(await code(generateDeck(deps, 'X', 'h'))).toBe('NOT_ENOUGH_SUBMISSIONS');
+    expect(store.round.participants.filter((p) => p.excluded).map((p) => p.participantId)).toEqual([
+      'd',
+    ]);
+
+    // Once they resubmit, the same Included set generates again.
+    store.round.participants[1] = person('a', { criteriaVersion: 3 });
+    store.candidates = SEED_PLACES;
+    expect(await code(generateDeck(deps, 'X', 'h'))).toBe('OK');
   });
 
   it('a technical failure rolls back to COLLECTING and keeps exclusions', async () => {

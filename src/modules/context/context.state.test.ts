@@ -27,6 +27,7 @@ const round: StateRound = {
   phase: 'COLLECTING',
   startedAt: '2026-10-19T10:00:00Z',
   noMatchUnchanged: false,
+  inclusionLocked: false,
 };
 const host = p('h9', { role: 'HOST' });
 
@@ -52,6 +53,23 @@ describe('buildContextStatus', () => {
       p('g3', { criteriaStatus: 'NOT_STARTED' }),
     ]);
     expect(s).toMatchObject({ canGenerate: true, requiresConfirmation: true, pendingCount: 1 });
+  });
+
+  it('offers no second Proceed once the Included set is locked (BR-08)', () => {
+    const locked = { ...round, inclusionLocked: true };
+    const pending = [host, p('g1'), p('g2'), p('g3', { criteriaStatus: 'DRAFT' })];
+    expect(buildContextStatus(locked, pending)).toMatchObject({
+      canGenerate: false,
+      requiresConfirmation: false,
+      pendingCount: 1,
+      blockingReason: 'NOT_ENOUGH_SUBMISSIONS',
+    });
+    const allBack = [host, p('g1'), p('g2'), p('g3')];
+    expect(buildContextStatus(locked, allBack)).toMatchObject({
+      canGenerate: true,
+      requiresConfirmation: false,
+      blockingReason: null,
+    });
   });
 
   it('enables generation without confirmation when all submitted', () => {

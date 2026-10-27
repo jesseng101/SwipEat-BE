@@ -30,6 +30,8 @@ export interface StateParticipant {
 export interface StateRound extends RoundDto {
   /** True when the last submission set already produced a no match */
   noMatchUnchanged: boolean;
+  /** True once a generate locked the Included set: no second Proceed (BR-08) */
+  inclusionLocked: boolean;
 }
 
 /** EPIC 1 `assertRoomAvailable` semantics: closed first, then expired (also by `expiresAt`). */
@@ -65,6 +67,8 @@ export function buildContextStatus(
   let blockingReason: BlockingReason | null = null;
   if (totalCount < MIN_ROUND_PARTICIPANTS) blockingReason = 'TOO_FEW_PARTICIPANTS';
   else if (submittedCount < MIN_SUBMISSIONS_TO_GENERATE) blockingReason = 'NOT_ENOUGH_SUBMISSIONS';
+  // After the lock every Included Participant must resubmit; Proceed cannot exclude them.
+  else if (round.inclusionLocked && pendingCount > 0) blockingReason = 'NOT_ENOUGH_SUBMISSIONS';
   else if (round.noMatchUnchanged) blockingReason = 'NO_MATCH_UNCHANGED';
 
   const collecting = round.phase === 'COLLECTING';

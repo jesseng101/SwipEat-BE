@@ -95,6 +95,7 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
         phase: round.phase,
         excludedPlaceIds: round.excludedPlaceIds,
         lastNoMatchFingerprint: round.lastNoMatchFingerprint,
+        inclusionLocked: round.includedLockedAt !== null,
         participants,
         deck: deckDto,
       };
@@ -105,6 +106,13 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
       await tx.roundParticipant.updateMany({
         where: { roundId: await activeRoundId(), participantId: { in: ids } },
         data: { excluded: true },
+      });
+    },
+
+    async lockInclusion() {
+      await tx.round.updateMany({
+        where: { id: await activeRoundId(), includedLockedAt: null },
+        data: { includedLockedAt: new Date() },
       });
     },
 

@@ -323,3 +323,45 @@ describe('GET /rooms/:roomCode/deck (6.10)', () => {
     expect(state.body.deck).toEqual(made.body.deck);
   });
 });
+
+describe('locked Included set (Spec v1.1 BR-08, UC-04/05)', () => {
+  it('after Proceed and a no match, an Included Participant back in DRAFT blocks a second Proceed', async () => {
+    const { room, host, guests } = await roomWith(5);
+    expect((await start(room.roomCode, host)).status).toBe(201);
+    for (const m of [host, ...guests.slice(0, 3)]) {
+      expect((await submit(room.roomCode, m, IMPOSSIBLE)).status).toBe(200);
+    }
+    const proceed = { proceedWithSubmittedOnly: true };
+    expect((await generate(room.roomCode, host, proceed)).status).toBe(422);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(round.includedLockedAt).not.toBeNull();
+    const excluded = () =>
+      prisma.roundParticipant.count({ where: { roundId: round.id, excluded: true } });
+    expect(await excluded()).toBe(1);
+
+    // An Included Participant edits after the no match: DRAFT, round back to COLLECTING.
+    const edited = await request(app)
+      .put(url(room.roomCode, '/context/criteria/me'))
+      .set(as(guests[0]!))
+      .send(OPEN);
+    expect(edited.status).toBe(200);
+    const status = await request(app).get(url(room.roomCode, '/context/status')).set(as(host));
+    expect(status.body).toMatchObject({
+      round: { phase: 'COLLECTING' },
+      pendingCount: 1,
+      canGenerate: false,
+      requiresConfirmation: false,
+      blockingReason: 'NOT_ENOUGH_SUBMISSIONS',
+    });
+
+    const second = await generate(room.roomCode, host, proceed);
+    expect(second.status).toBe(409);
+    expect(second.body.error.code).toBe('NOT_ENOUGH_SUBMISSIONS');
+    expect(await excluded()).toBe(1);
+
+    // Resubmitting makes the same Included set eligible again (the engine runs: still no match).
+    expect((await submit(room.roomCode, guests[0]!, OPEN)).status).toBe(200);
+    expect((await generate(room.roomCode, host)).status).toBe(422);
+    expect(await excluded()).toBe(1);
+  });
+});

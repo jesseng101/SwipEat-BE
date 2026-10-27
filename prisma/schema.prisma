@@ -117,6 +117,9 @@ model Round {
   startedAt              DateTime           @default(now()) @map("started_at") @db.Timestamptz(3)
   excludedPlaceIds       String[]           @default([]) @map("excluded_place_ids")
   lastNoMatchFingerprint String?            @map("last_no_match_fingerprint")
+  /// Set by the first generate that passes its checks: the Included set is locked from then on
+  /// and later generates never exclude anyone else (Spec v1.1 BR-08, contract 3.4).
+  includedLockedAt       DateTime?          @map("included_locked_at") @db.Timestamptz(3)
   participants           RoundParticipant[]
   criteriaRecords        CriteriaRecord[]
   masterDeck             MasterDeck?

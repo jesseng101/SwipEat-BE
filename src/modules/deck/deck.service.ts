@@ -39,6 +39,8 @@ export interface RoundState {
   phase: RoundPhase;
   excludedPlaceIds: string[];
   lastNoMatchFingerprint: string | null;
+  /** True once a generate passed its checks: the Included set never changes again (BR-08) */
+  inclusionLocked: boolean;
   participants: RoundParticipant[];
   deck: MasterDeckDto | null;
 }
@@ -64,6 +66,8 @@ export interface DeckTx {
   caller(participantId: string): Promise<Caller | null>;
   round(): Promise<RoundState>;
   excludeParticipants(ids: string[]): Promise<void>;
+  /** Records that the Included set is locked; a no-op when it already is */
+  lockInclusion(): Promise<void>;
   setPhase(phase: RoundPhase): Promise<void>;
   saveDeck(deck: MasterDeckDto): Promise<void>;
   saveNoMatch(fingerprint: string): Promise<void>;
@@ -140,6 +144,9 @@ export function planGeneration(
   const submitted = active.filter((p) => p.submitted !== null);
   if (submitted.length < MIN_SUBMISSIONS_TO_GENERATE) throw notEnoughSubmissions();
   const pending = active.filter((p) => p.submitted === null);
+  // Once the Included set is locked there is no second Proceed (BR-08, UC-04/05): every Included
+  // Participant must have submitted again, whatever the body says.
+  if (round.inclusionLocked && pending.length > 0) throw notEnoughSubmissions();
   if (pending.length > 0 && !proceedWithSubmittedOnly) throw confirmationRequired();
   const excludeIds = pending.map((p) => p.participantId);
   return {
@@ -200,6 +207,7 @@ export async function generateDeck(
     assertValidBody(body);
     if (planned.kind === 'GO') {
       await tx.excludeParticipants(planned.excludeIds);
+      await tx.lockInclusion();
       await tx.setPhase('GENERATING');
     }
     return planned;
