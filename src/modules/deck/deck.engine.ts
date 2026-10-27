@@ -47,7 +47,13 @@ export interface DeckEngineInput {
 }
 
 export type DeckEngineResult =
-  | { outcome: 'DECK'; effectiveRadiusKm: RadiusKm; places: DeckPlaceDto[] }
+  | {
+      outcome: 'DECK';
+      effectiveRadiusKm: RadiusKm;
+      places: DeckPlaceDto[];
+      /** Total preference score of `places[i]`; stored with the deck, never sent (Spec §8.3) */
+      scores: number[];
+    }
   | { outcome: 'NO_MATCH'; effectiveRadiusKm: RadiusKm };
 
 /** Straight-line (great-circle) distance in metres; earth radius 6 371 000 m (contract Epic 2 §7). */
@@ -175,5 +181,6 @@ export function generateMasterDeck(input: DeckEngineInput): DeckEngineResult {
       distanceKm: Math.round(distanceMeters / 100) / 10,
       metadataSource: place.metadataSource,
     })),
+    scores: top.map(({ score }) => score),
   };
 }

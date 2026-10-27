@@ -431,3 +431,28 @@ describe('GET /context/state me.participation (contract 3.4, 6.9)', () => {
     expect(await participation(room.roomCode, late)).toBe('WAITING');
   });
 });
+
+describe('stored preference score (Spec v1.1 §8.3)', () => {
+  it('stores each deck item score in deck_places but never returns it', async () => {
+    const { room, host, guests } = await roomWith(3);
+    expect((await start(room.roomCode, host)).status).toBe(201);
+    const vietnamese = { ...OPEN, cuisines: ['VIETNAMESE'] };
+    for (const m of [host, ...guests]) await submit(room.roomCode, m, vietnamese);
+    const res = await generate(room.roomCode, host);
+    expect(res.status).toBe(201);
+    expect(JSON.stringify(res.body).toLowerCase()).not.toContain('score');
+
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    const rows = await prisma.deckPlace.findMany({
+      where: { deck: { roundId: round.id } },
+      orderBy: { rank: 'asc' },
+    });
+    const scores = rows.map((r) => r.totalScore);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a)); // ranking is by score first
+    for (const r of rows) {
+      expect(r.totalScore).toBe(r.cuisineTags.includes('VIETNAMESE') ? 3 : 0);
+    }
+    const deck = await getDeck(room.roomCode, guests[0]!);
+    expect(JSON.stringify(deck.body).toLowerCase()).not.toContain('score');
+  });
+});

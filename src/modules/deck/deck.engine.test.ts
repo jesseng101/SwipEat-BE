@@ -174,6 +174,23 @@ describe('allergy hard constraints (BR-09, NFR-07)', () => {
 });
 
 describe('preference scoring (BR-11, BR-16)', () => {
+  it('returns each place score aligned with the ranking, outside the Place Card (Spec §8.3)', () => {
+    const places = [
+      place('mod', { priceLevel: 'MODERATE', cuisineTags: ['THAI'] }),
+      place('prem', { priceLevel: 'PREMIUM' }),
+      place('none', { priceLevel: 'BUDGET', cuisineTags: ['KOREAN'] }),
+    ];
+    const result = run(places, [
+      criteria({ budget: 'MODERATE', cuisines: ['THAI'] }),
+      criteria({ budget: 'MODERATE' }),
+      criteria({ budget: 'PREMIUM' }),
+    ]);
+    if (result.outcome !== 'DECK') throw new Error('expected a deck');
+    expect(ids(result)).toEqual(['mod', 'prem', 'none']);
+    expect(result.scores).toEqual([3, 1, 0]);
+    for (const card of result.places) expect(card).not.toHaveProperty('totalScore');
+  });
+
   it('gives one budget point per participant whose budget matches', () => {
     const places = [
       place('mod', { priceLevel: 'MODERATE' }),

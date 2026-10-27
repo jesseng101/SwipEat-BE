@@ -188,6 +188,8 @@ model DeckPlace {
   deckId                    String      @map("deck_id") @db.Uuid
   deck                      MasterDeck  @relation(fields: [deckId], references: [id], onDelete: Cascade)
   rank                      Int
+  /// Total preference score used for the ranking (Spec v1.1 §8.3). Stored only: never returned.
+  totalScore                Int         @default(0) @map("total_score")
   placeId                   String      @map("place_id") @db.VarChar(64)
   name                      String      @db.VarChar(120)
   photoUrl                  String      @map("photo_url") @db.VarChar(500)

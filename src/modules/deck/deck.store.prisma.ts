@@ -140,7 +140,7 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
       await tx.round.update({ where: { id: await activeRoundId() }, data: { phase } });
     },
 
-    async saveDeck(deck) {
+    async saveDeck(deck, totalScores) {
       await tx.masterDeck.create({
         data: {
           roundId: await activeRoundId(),
@@ -148,8 +148,9 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
           size: deck.size,
           generatedAt: new Date(deck.generatedAt),
           places: {
-            create: deck.places.map((p) => ({
+            create: deck.places.map((p, i) => ({
               rank: p.rank,
+              totalScore: totalScores[i] ?? 0,
               placeId: p.placeId,
               name: p.name,
               photoUrl: p.photoUrl,

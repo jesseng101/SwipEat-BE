@@ -71,7 +71,8 @@ export interface DeckTx {
   /** Records that the Included set is locked; a no-op when it already is */
   lockInclusion(): Promise<void>;
   setPhase(phase: RoundPhase): Promise<void>;
-  saveDeck(deck: MasterDeckDto): Promise<void>;
+  /** `totalScores[i]` belongs to `deck.places[i]`; stored only, never returned (Spec §8.3) */
+  saveDeck(deck: MasterDeckDto, totalScores: readonly number[]): Promise<void>;
   saveNoMatch(fingerprint: string): Promise<void>;
 }
 
@@ -259,7 +260,7 @@ export async function generateDeck(
         size: outcome.places.length,
         places: outcome.places,
       };
-      await tx.saveDeck(deck);
+      await tx.saveDeck(deck, outcome.scores);
       await tx.setPhase('DECK_READY');
       const ids = round.participants
         .filter((p) => !p.excluded && !p.departed)
