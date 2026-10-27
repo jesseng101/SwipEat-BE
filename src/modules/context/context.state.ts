@@ -13,6 +13,7 @@ import type {
   MyCriteriaDto,
   RoundDto,
   RoundParticipantStatusDto,
+  RoundParticipation,
   WaitingReason,
 } from './context.types.js';
 
@@ -105,6 +106,15 @@ export function buildContextStatus(
   };
 }
 
+function participationOf(
+  inRound: boolean,
+  waitingReason: WaitingReason | null,
+  inclusionLocked: boolean,
+): RoundParticipation {
+  if (inRound) return inclusionLocked ? 'INCLUDED' : 'ROSTER';
+  return waitingReason === 'NOT_SUBMITTED_WHEN_PROCEEDED' ? 'EXCLUDED' : 'WAITING';
+}
+
 /** No round: Lobby. Otherwise the caller's view; deck only for an in-round caller at DECK_READY. */
 export function buildContextState(input: {
   round: StateRound | null;
@@ -118,18 +128,20 @@ export function buildContextState(input: {
   if (!round) {
     return {
       round: null,
-      me: { ...base, inRound: false, waitingReason: null },
+      me: { ...base, inRound: false, participation: null, waitingReason: null },
       status: null,
       myCriteria: null,
       deck: null,
     };
   }
+  const waitingReason = me.inRound ? null : (me.waitingReason ?? 'JOINED_DURING_ROUND');
   return {
     round: { roundNo: round.roundNo, phase: round.phase, startedAt: round.startedAt },
     me: {
       ...base,
       inRound: me.inRound,
-      waitingReason: me.inRound ? null : (me.waitingReason ?? 'JOINED_DURING_ROUND'),
+      participation: participationOf(me.inRound, waitingReason, round.inclusionLocked),
+      waitingReason,
     },
     status: buildContextStatus(round, participants),
     myCriteria: me.inRound ? input.myCriteria : null,

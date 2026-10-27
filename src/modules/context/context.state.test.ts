@@ -124,6 +124,18 @@ describe('buildContextState', () => {
       deck: null,
     });
     expect(s).toMatchObject({ round: null, status: null, deck: null });
+    expect(s.me.participation).toBeNull();
+  });
+  it('reports participation: ROSTER / INCLUDED / EXCLUDED / WAITING (contract 3.4)', () => {
+    const me = (who: StateParticipant, r: StateRound) =>
+      buildContextState({ round: r, me: who, participants: [who], myCriteria: null, deck: null }).me
+        .participation;
+    const locked = { ...round, inclusionLocked: true };
+    expect(me(host, round)).toBe('ROSTER');
+    expect(me(host, locked)).toBe('INCLUDED');
+    const excluded = p('x', { inRound: false, waitingReason: 'NOT_SUBMITTED_WHEN_PROCEEDED' });
+    expect(me(excluded, locked)).toBe('EXCLUDED');
+    expect(me(p('late', { inRound: false }), locked)).toBe('WAITING');
   });
   it('gives a late joiner a waiting reason and no private data', () => {
     const late = p('late', { inRound: false });

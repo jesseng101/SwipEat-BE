@@ -158,13 +158,22 @@ export interface GenerateDeckBody {
 
 export type WaitingReason = 'JOINED_DURING_ROUND' | 'NOT_SUBMITTED_WHEN_PROCEEDED';
 
+/**
+ * Round participation (Spec v1.1 §3.1, contract 3.4): ROSTER before the Included set is locked,
+ * INCLUDED / EXCLUDED after it, WAITING for a late joiner.
+ */
+export type RoundParticipation = 'ROSTER' | 'INCLUDED' | 'EXCLUDED' | 'WAITING';
+
 export interface ContextStateDto {
   /** Null = Lobby (no round, or the last one was cancelled) */
   round: RoundDto | null;
   me: {
     participantId: string;
     role: 'HOST' | 'GUEST';
+    /** participation ∈ {ROSTER, INCLUDED} */
     inRound: boolean;
+    /** Null when round = null */
+    participation: RoundParticipation | null;
     /** Set when round ≠ null and inRound = false */
     waitingReason: WaitingReason | null;
   };

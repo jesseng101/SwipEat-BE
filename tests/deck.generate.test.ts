@@ -403,3 +403,31 @@ describe('departure and the generation snapshot (Spec v1.1 BR-37)', () => {
     ).toBe(0);
   });
 });
+
+describe('GET /context/state me.participation (contract 3.4, 6.9)', () => {
+  const participation = async (code: string, m: Member) =>
+    (await request(app).get(url(code, '/context/state')).set(as(m))).body.me.participation;
+
+  it('is ROSTER before the lock, then INCLUDED / EXCLUDED, and WAITING for a late joiner', async () => {
+    const { room, host, guests } = await roomWith(4);
+    expect(await participation(room.roomCode, host)).toBeNull(); // Lobby
+    expect((await start(room.roomCode, host)).status).toBe(201);
+    for (const m of [host, guests[0]!, guests[1]!]) await submit(room.roomCode, m, OPEN);
+    expect(await participation(room.roomCode, host)).toBe('ROSTER');
+
+    const joined = await request(app)
+      .post(`/api/v1/rooms/${room.roomCode}/participants`)
+      .send({ nickname: 'Late Joiner' });
+    const late: Member = {
+      id: joined.body.participant.participantId,
+      token: joined.body.participantToken,
+    };
+
+    expect((await generate(room.roomCode, host, { proceedWithSubmittedOnly: true })).status).toBe(
+      201,
+    );
+    expect(await participation(room.roomCode, host)).toBe('INCLUDED');
+    expect(await participation(room.roomCode, guests[2]!)).toBe('EXCLUDED');
+    expect(await participation(room.roomCode, late)).toBe('WAITING');
+  });
+});
