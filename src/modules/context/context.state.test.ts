@@ -4,6 +4,7 @@ import {
   assertRoomAvailable,
   buildContextState,
   buildContextStatus,
+  departedSubmissions,
   type StateParticipant,
   type StateRound,
 } from './context.state.js';
@@ -28,6 +29,7 @@ const round: StateRound = {
   startedAt: '2026-10-19T10:00:00Z',
   noMatchUnchanged: false,
   inclusionLocked: false,
+  departedSubmitted: 0,
 };
 const host = p('h9', { role: 'HOST' });
 
@@ -53,6 +55,23 @@ describe('buildContextStatus', () => {
       p('g3', { criteriaStatus: 'NOT_STARTED' }),
     ]);
     expect(s).toMatchObject({ canGenerate: true, requiresConfirmation: true, pendingCount: 1 });
+  });
+
+  it('counts submissions of Included Participants who left after the lock (BR-37)', () => {
+    const locked = { ...round, inclusionLocked: true, departedSubmitted: 1 };
+    const s = buildContextStatus(locked, [host, p('g1')]);
+    expect(s.participants.map((x) => x.participantId)).toEqual(['h9', 'g1']);
+    expect(s).toMatchObject({ totalCount: 3, submittedCount: 3, canGenerate: true });
+  });
+
+  it('keeps departed submissions only after the lock and only when SUBMITTED', () => {
+    const records = [
+      { id: 'r1', participantId: null, status: 'SUBMITTED' },
+      { id: 'r2', participantId: null, status: 'DRAFT' },
+      { id: 'r3', participantId: 'g1', status: 'SUBMITTED' },
+    ];
+    expect(departedSubmissions(records, false)).toEqual([]);
+    expect(departedSubmissions(records, true).map((r) => r.id)).toEqual(['r1']);
   });
 
   it('offers no second Proceed once the Included set is locked (BR-08)', () => {

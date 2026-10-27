@@ -32,6 +32,8 @@ export interface RoundParticipant {
   submitted: EngineCriteria | null;
   /** Criteria `version`, used for the fingerprint */
   criteriaVersion: number;
+  /** Left the room after the Included set was locked: the submission still counts, no deck (BR-37) */
+  departed?: boolean;
 }
 
 export interface RoundState {
@@ -259,7 +261,9 @@ export async function generateDeck(
       };
       await tx.saveDeck(deck);
       await tx.setPhase('DECK_READY');
-      const ids = round.participants.filter((p) => !p.excluded).map((p) => p.participantId);
+      const ids = round.participants
+        .filter((p) => !p.excluded && !p.departed)
+        .map((p) => p.participantId);
       return { noMatch: false as const, ids, deck };
     });
     if (result.noMatch) {

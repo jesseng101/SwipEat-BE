@@ -311,6 +311,20 @@ describe('generateDeck (T08)', () => {
     expect(await code(generateDeck(deps, 'X', 'h'))).toBe('OK');
   });
 
+  it('uses a departed Included submission in the engine but sends it no deck (BR-37)', async () => {
+    const vegan: EngineCriteria = { ...OPEN, dietary: ['VEGAN'] };
+    const store = new MemoryStore([
+      person('h'),
+      person('a'),
+      person('departed:r9', { submitted: vegan, departed: true }),
+    ]);
+    store.round.inclusionLocked = true;
+    const { n, events } = notifier();
+    const res = await generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h');
+    expect(res.deck!.places.every((p) => p.dietarySupportTags.includes('VEGAN'))).toBe(true);
+    expect(events).toEqual(['generating', 'ready:2']);
+  });
+
   it('a technical failure rolls back to COLLECTING and keeps exclusions', async () => {
     const store = new MemoryStore([...four(), person('d', { submitted: null })]);
     store.failCandidates = true;

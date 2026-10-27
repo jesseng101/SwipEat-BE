@@ -32,7 +32,25 @@ export interface StateRound extends RoundDto {
   noMatchUnchanged: boolean;
   /** True once a generate locked the Included set: no second Proceed (BR-08) */
   inclusionLocked: boolean;
+  /** Submissions of Included Participants who left after the lock; they still count (BR-37) */
+  departedSubmitted: number;
 }
+
+/**
+ * BR-37: after the Included set is locked, a departed member's submission remains part of the
+ * generation snapshot. Such a record has lost its participant (`participantId = null`). Before the
+ * lock it does not count and the leave hook deletes it.
+ */
+export function departedSubmissions<T extends { participantId: string | null; status: string }>(
+  records: readonly T[],
+  inclusionLocked: boolean,
+): T[] {
+  if (!inclusionLocked) return [];
+  return records.filter((r) => r.participantId === null && r.status === 'SUBMITTED');
+}
+
+/** Fingerprint key of a departed submission; matches `submissionFingerprint` in deck.service. */
+export const departedKey = (recordId: string) => `departed:${recordId}`;
 
 /** EPIC 1 `assertRoomAvailable` semantics: closed first, then expired (also by `expiresAt`). */
 export function assertRoomAvailable(
@@ -60,8 +78,11 @@ export function buildContextStatus(
     criteriaStatus: p.criteriaStatus,
     connectionStatus: p.connectionStatus,
   }));
-  const submittedCount = rows.filter((r) => r.criteriaStatus === 'SUBMITTED').length;
-  const totalCount = rows.length;
+  // Departed Included Participants are not room members any more, so they have no row, but their
+  // submission is still part of the round (BR-37).
+  const submittedCount =
+    rows.filter((r) => r.criteriaStatus === 'SUBMITTED').length + round.departedSubmitted;
+  const totalCount = rows.length + round.departedSubmitted;
   const pendingCount = totalCount - submittedCount;
 
   let blockingReason: BlockingReason | null = null;

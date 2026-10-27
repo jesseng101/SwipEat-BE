@@ -151,8 +151,10 @@ model CriteriaRecord {
   id            String         @id @default(uuid()) @map("criteria_id") @db.Uuid
   roundId       String         @map("round_id") @db.Uuid
   round         Round          @relation(fields: [roundId], references: [id], onDelete: Cascade)
-  participantId String         @map("participant_id") @db.Uuid
-  participant   Participant    @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  /// NULL once the participant left the room: after the Included set is locked a SUBMITTED record
+  /// stays in the generation snapshot (Spec v1.1 BR-37); otherwise it is deleted by the leave hook.
+  participantId String?        @map("participant_id") @db.Uuid
+  participant   Participant?   @relation(fields: [participantId], references: [id], onDelete: SetNull)
   radiusKm      Int?           @map("radius_km")
   budget        String?
   cuisines      String[]       @default([])

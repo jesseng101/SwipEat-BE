@@ -365,3 +365,41 @@ describe('locked Included set (Spec v1.1 BR-08, UC-04/05)', () => {
     expect(await excluded()).toBe(1);
   });
 });
+
+describe('departure and the generation snapshot (Spec v1.1 BR-37)', () => {
+  const leave = (code: string, m: Member) =>
+    request(app).delete(url(code, '/participants/me')).set(as(m));
+
+  it('after the lock, a departed Included submission still counts and still constrains the deck', async () => {
+    const { room, host, guests } = await readyRoom(4, IMPOSSIBLE);
+    expect((await generate(room.roomCode, host)).status).toBe(422); // locks the Included set
+    expect((await leave(room.roomCode, guests[2]!)).status).toBe(204);
+
+    const status = await request(app).get(url(room.roomCode, '/context/status')).set(as(host));
+    expect(status.body.participants).toHaveLength(3);
+    expect(status.body).toMatchObject({ totalCount: 4, submittedCount: 4 });
+
+    // The others relax their own criteria; the departed member's 9 allergies still apply.
+    for (const m of [host, guests[0]!, guests[1]!]) {
+      expect((await submit(room.roomCode, m, OPEN)).status).toBe(200);
+    }
+    expect((await generate(room.roomCode, host)).status).toBe(422);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(
+      await prisma.criteriaRecord.count({ where: { roundId: round.id, participantId: null } }),
+    ).toBe(1);
+  });
+
+  it('before the lock, a departed member leaves readiness and never reaches the snapshot', async () => {
+    const { room, host, guests } = await readyRoom(4);
+    expect((await leave(room.roomCode, guests[2]!)).status).toBe(204);
+    const status = await request(app).get(url(room.roomCode, '/context/status')).set(as(host));
+    expect(status.body).toMatchObject({ totalCount: 3, submittedCount: 3 });
+
+    expect((await generate(room.roomCode, host)).status).toBe(201);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(
+      await prisma.criteriaRecord.count({ where: { roundId: round.id, participantId: null } }),
+    ).toBe(0);
+  });
+});

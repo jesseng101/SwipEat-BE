@@ -23,6 +23,8 @@ import {
   assertRoomAvailable,
   buildContextState,
   buildContextStatus,
+  departedKey,
+  departedSubmissions,
   type StateParticipant,
   type StateRound,
 } from './context.state.js';
@@ -191,13 +193,19 @@ export async function loadContextState(
     ? toMyCriteriaDto(callerCriteriaRecord)
     : null;
 
-  const currentFingerprint = roundParticipants
-    .filter((rp) => !rp.excluded)
-    .map((rp) => {
-      const c = criteriaMap.get(rp.participantId);
-      return c && c.status === 'SUBMITTED' ? `${rp.participantId}:${c.version}` : null;
-    })
-    .filter((fp): fp is string => fp !== null)
+  const inclusionLocked = round.includedLockedAt !== null;
+  const departed = departedSubmissions(criteriaRecords, inclusionLocked);
+  // Same identity as `submissionFingerprint` in deck.service, departed submissions included.
+  const currentFingerprint = [
+    ...roundParticipants
+      .filter((rp) => !rp.excluded)
+      .map((rp) => {
+        const c = criteriaMap.get(rp.participantId);
+        return c && c.status === 'SUBMITTED' ? `${rp.participantId}:${c.version}` : null;
+      })
+      .filter((fp): fp is string => fp !== null),
+    ...departed.map((c) => `${departedKey(c.id)}:${c.version}`),
+  ]
     .sort()
     .join('|');
 
@@ -210,7 +218,8 @@ export async function loadContextState(
     phase: round.phase,
     startedAt: round.startedAt.toISOString(),
     noMatchUnchanged,
-    inclusionLocked: round.includedLockedAt !== null,
+    inclusionLocked,
+    departedSubmitted: departed.length,
   };
 
   const callerStateParticipant: StateParticipant = {
@@ -274,13 +283,19 @@ export async function loadContextStatus(room: Room, round: Round): Promise<Conte
     };
   });
 
-  const currentFingerprint = roundParticipants
-    .filter((rp) => !rp.excluded)
-    .map((rp) => {
-      const c = criteriaMap.get(rp.participantId);
-      return c && c.status === 'SUBMITTED' ? `${rp.participantId}:${c.version}` : null;
-    })
-    .filter((fp): fp is string => fp !== null)
+  const inclusionLocked = round.includedLockedAt !== null;
+  const departed = departedSubmissions(criteriaRecords, inclusionLocked);
+  // Same identity as `submissionFingerprint` in deck.service, departed submissions included.
+  const currentFingerprint = [
+    ...roundParticipants
+      .filter((rp) => !rp.excluded)
+      .map((rp) => {
+        const c = criteriaMap.get(rp.participantId);
+        return c && c.status === 'SUBMITTED' ? `${rp.participantId}:${c.version}` : null;
+      })
+      .filter((fp): fp is string => fp !== null),
+    ...departed.map((c) => `${departedKey(c.id)}:${c.version}`),
+  ]
     .sort()
     .join('|');
 
@@ -293,7 +308,8 @@ export async function loadContextStatus(room: Room, round: Round): Promise<Conte
     phase: round.phase,
     startedAt: round.startedAt.toISOString(),
     noMatchUnchanged,
-    inclusionLocked: round.includedLockedAt !== null,
+    inclusionLocked,
+    departedSubmitted: departed.length,
   };
 
   return buildContextStatus(stateRound, stateParticipants);
@@ -734,18 +750,21 @@ export async function syncContextOnParticipantChange(
     else if (event.type === 'PARTICIPANT_RECONNECTED') contextType = 'PARTICIPANT_RECONNECTED';
     else if (event.type === 'PARTICIPANT_LEFT' || event.type === 'PARTICIPANT_TIMED_OUT') {
       contextType = 'PARTICIPANT_LEFT';
-      if (event.participantId) {
-        await prisma.$transaction(async (tx) => {
-          await tx.roundParticipant.deleteMany({
-            where: { roundId: round.id, participantId: event.participantId },
-          });
-          await tx.criteriaRecord.deleteMany({
-            where: { roundId: round.id, participantId: event.participantId },
-          });
-        });
-      }
     } else if (event.type === 'HOST_CHANGED') {
       contextType = 'HOST_CHANGED';
+    }
+
+    // The participant row is already gone (EPIC 1): its round row cascaded and its criteria record
+    // lost the link. BR-37: before the lock that record leaves readiness; after the lock only a
+    // SUBMITTED one stays in the generation snapshot (a DRAFT one has nothing valid to keep).
+    if (contextType === 'PARTICIPANT_LEFT' || contextType === 'HOST_CHANGED') {
+      await prisma.criteriaRecord.deleteMany({
+        where: {
+          roundId: round.id,
+          participantId: null,
+          ...(round.includedLockedAt ? { status: { not: 'SUBMITTED' } } : {}),
+        },
+      });
     }
 
     if (!contextType) return;
