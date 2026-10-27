@@ -29,6 +29,7 @@ function place(id: string, overrides: Partial<Place> & { km?: number } = {}): Pl
     ...northOf(km),
     cuisineTags: ['VIETNAMESE'],
     priceLevel: 'MODERATE',
+    typicalPriceVnd: null,
     rating: 4,
     menuPreview: 'Demo menu',
     menuUrl: null,

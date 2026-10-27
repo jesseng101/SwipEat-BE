@@ -235,6 +235,9 @@ model Place {
   /// 1–3 Cuisine codes
   cuisineTags               String[]    @map("cuisine_tags")
   priceLevel                PriceLevel? @map("price_level")
+  /// Estimated typical spend per person in VND; price_level follows BR-17 (60k and 150k inclusive
+  /// in MODERATE). Catalog only, never part of the Place Card.
+  typicalPriceVnd           Int?        @map("typical_price_vnd")
   /// 0.0–5.0, one decimal; NULL sorts after every rated place
   rating                    Float?
   menuPreview               String      @map("menu_preview") @db.VarChar(255)

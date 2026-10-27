@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { mapGooglePriceLevel, mapGoogleTypesToCuisines, mapOsmDietary } from './place.mapping.js';
+import {
+  mapGooglePriceLevel,
+  mapGoogleTypesToCuisines,
+  mapOsmDietary,
+  priceLevelFromVnd,
+} from './place.mapping.js';
 
 describe('mapGooglePriceLevel', () => {
   it.each([
@@ -73,5 +78,24 @@ describe('mapOsmDietary', () => {
       'HALAL',
       'GLUTEN_FREE',
     ]);
+  });
+});
+
+describe('priceLevelFromVnd (Spec v1.1 BR-17, BD-07)', () => {
+  it.each([
+    [0, 'BUDGET'],
+    [59_999, 'BUDGET'],
+    [60_000, 'MODERATE'],
+    [150_000, 'MODERATE'],
+    [150_001, 'PREMIUM'],
+    [400_000, 'PREMIUM'],
+  ])('maps %d VND to %s (both MODERATE bounds inclusive)', (vnd, level) => {
+    expect(priceLevelFromVnd(vnd)).toBe(level);
+  });
+
+  it('maps unknown or invalid prices to null', () => {
+    for (const value of [null, undefined, -1, Number.NaN]) {
+      expect(priceLevelFromVnd(value)).toBeNull();
+    }
   });
 });

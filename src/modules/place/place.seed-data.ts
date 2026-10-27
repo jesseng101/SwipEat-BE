@@ -1,5 +1,6 @@
 import { CUISINE_OPTIONS } from '../../config/constants.js';
 import type { Allergy, Cuisine, Dietary, PriceLevel } from '../context/context.types.js';
+import { priceLevelFromVnd } from './place.mapping.js';
 import type { Place } from './place.types.js';
 
 /**
@@ -253,6 +254,23 @@ const MENU_PREVIEWS: Record<Cuisine, readonly string[]> = {
   ],
 };
 
+/**
+ * Typical spend per person (VND) for a price level, inside its BR-17 band and away from the
+ * bounds; the boundary prices themselves are the scenario places 119–122.
+ */
+function typicalPriceFor(level: PriceLevel | null, index: number): number | null {
+  switch (level) {
+    case 'BUDGET':
+      return 30_000 + ((index * 7) % 6) * 5_000; // 30k … 55k
+    case 'MODERATE':
+      return 70_000 + ((index * 11) % 8) * 10_000; // 70k … 140k
+    case 'PREMIUM':
+      return 180_000 + ((index * 13) % 6) * 20_000; // 180k … 280k
+    default:
+      return null;
+  }
+}
+
 const PRICE_PATTERN: readonly (PriceLevel | null)[] = [
   null,
   'BUDGET',
@@ -285,6 +303,9 @@ const SEAFOOD_SAFE: Readonly<Record<string, readonly Allergy[]>> = {
 };
 
 const LETTERS = ['A', 'B', 'C', 'D'] as const;
+
+/** Scenario places seed-hcmut1-119 … -122 (BR-17 bounds). */
+export const BOUNDARY_PRICES_VND = [59_999, 60_000, 150_000, 150_001] as const;
 
 function pad(value: number): string {
   return String(value).padStart(3, '0');
@@ -344,6 +365,8 @@ function buildPlace(
   const rated = index % 9 !== 0;
   const placeId = `seed-${cluster.key}-${pad(index)}`;
   const { distanceKm, bearingDeg, ...rest } = overrides;
+  const priceLevel =
+    'priceLevel' in rest ? (rest.priceLevel ?? null) : PRICE_PATTERN[index % PRICE_PATTERN.length]!;
 
   return {
     placeId,
@@ -352,7 +375,8 @@ function buildPlace(
     address: `Khu vực ${cluster.area}, TP.HCM (dữ liệu demo)`,
     ...offsetPoint(cluster, distanceKm, bearingDeg),
     cuisineTags,
-    priceLevel: PRICE_PATTERN[index % PRICE_PATTERN.length]!,
+    priceLevel,
+    typicalPriceVnd: typicalPriceFor(priceLevel, index),
     rating: rated ? round1(3.4 + ((index * 7) % 17) / 10) : null,
     menuPreview: menus[index % menus.length]!,
     menuUrl: null,
@@ -400,6 +424,16 @@ function scenarioPlaces(cluster: Cluster): Place[] {
   // Unknown price: never earns a budget point, never excluded.
   add(117, 0.9, 200, { name: 'Quán Chưa Có Giá A', priceLevel: null, rating: 4.8 });
   add(118, 0.9, 330, { name: 'Quán Chưa Có Giá B', priceLevel: null, rating: 4.8 });
+  // Budget bounds (Spec v1.1 BR-17, §11 QA): just below / exactly at / just above 60k and 150k.
+  // Low rating and no constraint tags, so they never change the other scenarios.
+  BOUNDARY_PRICES_VND.forEach((vnd, n) =>
+    add(119 + n, 2.9, 15 + n * 90, {
+      name: `Quán Biên Giá ${vnd.toLocaleString('vi-VN')}đ`,
+      priceLevel: priceLevelFromVnd(vnd),
+      typicalPriceVnd: vnd,
+      rating: 3.4,
+    }),
+  );
   return places;
 }
 

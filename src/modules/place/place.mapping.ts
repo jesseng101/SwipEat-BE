@@ -18,6 +18,18 @@ export function mapGooglePriceLevel(value: string | null | undefined): PriceLeve
   return (value && GOOGLE_PRICE_LEVELS[value]) || null;
 }
 
+/**
+ * Spec v1.1 BR-17 / BD-07: estimated typical spend per person in VND → budget category.
+ * BUDGET < 60,000 ≤ MODERATE ≤ 150,000 < PREMIUM (both MODERATE bounds inclusive).
+ * Unknown or invalid → null (no budget point, never excluded).
+ */
+export function priceLevelFromVnd(vnd: number | null | undefined): PriceLevel | null {
+  if (vnd === null || vnd === undefined || !Number.isFinite(vnd) || vnd < 0) return null;
+  if (vnd < 60_000) return 'BUDGET';
+  if (vnd <= 150_000) return 'MODERATE';
+  return 'PREMIUM';
+}
+
 /** [prefix or exact Google place type, cuisine] – first matching rule per type wins. */
 const GOOGLE_TYPE_RULES: ReadonlyArray<readonly [string, Cuisine]> = [
   ['vietnamese_', 'VIETNAMESE'],
