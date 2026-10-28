@@ -2,7 +2,7 @@
   "info": {
     "name": "SwipEat – Epic 1 API (Contract v0.2.2)",
     "_postman_id": "swipeat-epic1-v0.2.2",
-    "description": "Complete API test collection for SwipEat Epic 1 – Session & Identity Management.\n\nBased on: `docs/api-contract.md` v0.2.2 (7 Oct 2026).\n\n**Setup:**\n1. Set `baseUrl` to your backend (default: `http://localhost:4000`).\n2. Run '01 – Create Room (Success)' first to populate `roomCode` and `hostToken`.\n3. Run '02 – Join Room (Success)' to populate `guestToken`.\n4. Protected endpoints use `{{hostToken}}` or `{{guestToken}}` in the Authorization header.\n\n**Convention:** Each request name includes the expected HTTP status and error code.",
+    "description": "Complete API test collection for SwipEat Epic 1 – Session & Identity Management.\n\nBased on: `docs/api-contract.md` v0.2.2 (7 Oct 2026).\n\n**Setup:**\n1. Set `baseUrl` to your backend (default: `http://localhost:4000`).\n2. Run '01 – Create Room (Success)' first to populate `roomCode` and `hostToken`.\n3. Run '02 – Join Room (Success)' to populate `guestToken`.\n4. Protected endpoints use `{{hostToken}}` or `{{guestToken}}` in the Authorization header.\n\n**Convention:** Each request name includes the expected HTTP status and error code.\n\n**Manual folder 06** (closed / expired room) needs a DB edit in Adminer first. Its requests are skipped unless the collection variable `runManual` is `true`, so a plain Runner or newman run stays green.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -48,6 +48,16 @@
     },
     {
       "key": "roomCodeLower",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "otherRoomToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "runManual",
       "value": "",
       "type": "string"
     }
@@ -1166,11 +1176,55 @@
           ]
         },
         {
-          "name": "Lobby → 403 NOT_A_PARTICIPANT (token from another room)",
+          "name": "Setup: create a second room (token for the NOT_A_PARTICIPANT check)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"Other\",\n  \"referencePoint\": {\n    \"lat\": 10.7725,\n    \"lng\": 106.658,\n    \"label\": \"HCMUT\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('otherRoomToken', pm.response.json().participantToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lobby → 403 NOT_A_PARTICIPANT (token of another room)",
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{baseUrl}}/api/v1/rooms/ZZZZZZ/lobby",
+              "raw": "{{baseUrl}}/api/v1/rooms/{{roomCode}}/lobby",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1178,14 +1232,14 @@
                 "api",
                 "v1",
                 "rooms",
-                "ZZZZZZ",
+                "{{roomCode}}",
                 "lobby"
               ]
             },
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{hostToken}}"
+                "value": "Bearer {{otherRoomToken}}"
               }
             ]
           },
@@ -1195,12 +1249,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "// If ZZZZZZ doesn't exist, the server may return INVALID_ROOM_CODE or ROOM_NOT_FOUND first.",
-                  "// With a valid code from a different room, it should be 403 NOT_A_PARTICIPANT.",
-                  "const code = pm.response.json().error.code;",
-                  "pm.test('Error is about access', () => {",
-                  "  pm.expect(['NOT_A_PARTICIPANT', 'ROOM_NOT_FOUND', 'INVALID_ROOM_CODE']).to.include(code);",
-                  "});"
+                  "pm.test('Status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error code NOT_A_PARTICIPANT', () => pm.expect(pm.response.json().error.code).to.eql('NOT_A_PARTICIPANT'));"
                 ]
               }
             }
@@ -1488,6 +1538,16 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs a DB edit first (see the folder description). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1520,6 +1580,16 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs a DB edit first (see the folder description). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -1565,6 +1635,16 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs a DB edit first (see the folder description). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1603,6 +1683,16 @@
             ]
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs a DB edit first (see the folder description). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -1707,7 +1797,7 @@
           ]
         },
         {
-          "name": "INTERNAL_ERROR never leaks stack (trigger 500 via malformed content-type)",
+          "name": "Error responses never leak a stack trace (malformed content-type)",
           "request": {
             "method": "POST",
             "url": {

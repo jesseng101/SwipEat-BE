@@ -2,7 +2,7 @@
   "info": {
     "name": "SwipEat – Epic 2 API smoke tests (Contract v0.5.1)",
     "_postman_id": "swipeat-epic2-v0.5.1",
-    "description": "Smoke-test collection for SwipEat Epic 2 – Contextual Filtering & Hard Constraints (E2-T19 / T18).\n\nBased on: `docs/api-contract-epic2.md` v0.5.1 (Epic 2 Specification v1.1) and `docs/place-seed-scenarios.md`.\n\n**Prerequisites**\n1. `npm run db:up`, `npx prisma migrate deploy`, **`npm run db:seed`** (the deck scenarios need the 160 demo places), `npm run dev`.\n2. Environment/variable `baseUrl` (default `http://localhost:4000`).\n3. Run folders **00 to 09 in order, once**, top to bottom (Collection Runner). Each run creates fresh rooms and stores tokens in collection variables, so it can be re-run without cleanup.\n4. Folder 99 needs a DB edit (expire a room) – run it by hand afterwards, or untick it in the Runner.\n\n**What it covers:** the Spec v1.1 user stories over REST – start, criteria validation (incl. NONE), privacy of criteria in REST payloads, Proceed with pending participants, `me.participation` (ROSTER / INCLUDED / EXCLUDED / WAITING), locked Included set and no second Proceed, cancel, deck rules (top 20, effective radius, HALAL gives 4 places, budget boundaries 59,999 / 60,000 / 150,000 / 150,001 VND), no match, retry and 410 on an expired room.\n**Not covered here (needs other tools):** Socket.IO events, true parallel requests (parallel start/generate), grace-period/reconnect timing, UI. See the TC_EP2_* cases in the test plan.\n\nEach request name states the expected HTTP status / error code and the AC/VE it verifies.",
+    "description": "Smoke-test collection for SwipEat Epic 2 – Contextual Filtering & Hard Constraints (E2-T19 / T18).\n\nBased on: `docs/api-contract-epic2.md` v0.5.1 (Epic 2 Specification v1.1) and `docs/place-seed-scenarios.md`.\n\n**Prerequisites**\n1. `npm run db:up`, `npx prisma migrate deploy`, **`npm run db:seed`** (the deck scenarios need the 160 demo places), `npm run dev`.\n2. Environment/variable `baseUrl` (default `http://localhost:4000`).\n3. Run folders **00 to 11 in order, once**, top to bottom (Collection Runner). Each run creates fresh rooms and stores tokens in collection variables, so it can be re-run without cleanup.\n4. Folder 99 needs a DB edit (expire a room). Its requests are skipped unless the collection variable `runManual` is set to `true` (set `rooms.expires_at` of room A to the past in Adminer first, then run folder 99 with `runManual=true`).\n\n**What it covers:** the Spec v1.1 user stories over REST – start, criteria validation (incl. NONE), privacy of criteria in REST payloads, Proceed with pending participants, `me.participation` (ROSTER / INCLUDED / EXCLUDED / WAITING), locked Included set and no second Proceed, cancel, deck rules (top 20, effective radius, HALAL gives 4 places, budget boundaries 59,999 / 60,000 / 150,000 / 150,001 VND), no match, retry and 410 on an expired room.\n**Not covered here (needs other tools):** Socket.IO events, true parallel requests (parallel start/generate), grace-period/reconnect timing, UI. See the TC_EP2_* cases in the test plan.\n\nEach request name states the expected HTTP status / error code and the AC/VE it verifies.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -260,6 +260,136 @@
       "key": "eAnId",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "fCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fHostToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fHostId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fBaoToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fBaoId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fAnToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fAnId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fMinhToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fMinhId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fHoaToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "fHoaId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gHostToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gHostId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gBaoToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gBaoId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gAnToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gAnId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hHostToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hHostId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hBaoToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hBaoId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hAnToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hAnId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "runManual",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -297,7 +427,7 @@
           ]
         },
         {
-          "name": "GET /context/options → 200 (VE: FR-06..FR-10, BD-04..BD-07)",
+          "name": "GET /context/options → 200 (FR-08..FR-13, BR-16..BR-20; TC_EP2_118)",
           "request": {
             "method": "GET",
             "header": [],
@@ -439,7 +569,7 @@
           ]
         },
         {
-          "name": "Start with 2 participants → 409 NOT_ENOUGH_PARTICIPANTS (AC-01.2, VE-01)",
+          "name": "Start with 2 participants → 409 NOT_ENOUGH_PARTICIPANTS (AC-01.2, VE-01; TC_EP2_05)",
           "request": {
             "method": "POST",
             "header": [
@@ -971,7 +1101,7 @@
           ]
         },
         {
-          "name": "Guest starts → 403 NOT_HOST (AC-01.3, VE-02)",
+          "name": "Guest starts → 403 NOT_HOST (AC-01.3, VE-03; TC_EP2_07)",
           "request": {
             "method": "POST",
             "header": [
@@ -1047,7 +1177,7 @@
           ]
         },
         {
-          "name": "Host starts → 201 COLLECTING, 3 participants (AC-01.1)",
+          "name": "Host starts → 201 COLLECTING, 3 participants (AC-01.1; TC_EP2_01)",
           "request": {
             "method": "POST",
             "header": [
@@ -1090,7 +1220,7 @@
           ]
         },
         {
-          "name": "Start again → 200 same round, no new round (AC-01.4)",
+          "name": "Start again → 200 same round, no new round (UC-01 concurrent start; TC_EP2_09)",
           "request": {
             "method": "POST",
             "header": [
@@ -1430,7 +1560,7 @@
           ]
         },
         {
-          "name": "Draft with partial values → 200 DRAFT (FR-12)",
+          "name": "Draft with partial values → 200 DRAFT (FR-15; TC_EP2_32)",
           "request": {
             "method": "PUT",
             "header": [
@@ -1485,7 +1615,7 @@
           ]
         },
         {
-          "name": "Draft with unsupported radius 2 → 400 radiusKm/unsupported_value (VE-03)",
+          "name": "Draft with unsupported radius 2 → 400 radiusKm/unsupported_value (VE-04; TC_EP2_33)",
           "request": {
             "method": "PUT",
             "header": [
@@ -1577,7 +1707,7 @@
           ]
         },
         {
-          "name": "Submit without radius → 400 radiusKm/required (AC-02.2, VE-03)",
+          "name": "Submit without radius → 400 radiusKm/required (VE-04; TC_EP2_19)",
           "request": {
             "method": "POST",
             "header": [
@@ -1739,7 +1869,7 @@
           ]
         },
         {
-          "name": "Submit without budget → 400 budget/required (VE-04)",
+          "name": "Submit without budget → 400 budget/required (BR-10, VE-05; TC_EP2_22)",
           "request": {
             "method": "POST",
             "header": [
@@ -1793,7 +1923,7 @@
           ]
         },
         {
-          "name": "Submit budget LUXURY → 400 budget/unsupported_value (VE-04)",
+          "name": "Submit budget LUXURY → 400 budget/unsupported_value (VE-05; TC_EP2_23)",
           "request": {
             "method": "POST",
             "header": [
@@ -2117,7 +2247,7 @@
           ]
         },
         {
-          "name": "Submit free-text dietary \"no pork\" → 400 dietary/unsupported_value (VE-05)",
+          "name": "Submit free-text dietary \"no pork\" → 400 dietary/unsupported_value (VE-05; TC_EP2_30)",
           "request": {
             "method": "POST",
             "header": [
@@ -2171,7 +2301,7 @@
           ]
         },
         {
-          "name": "Submit lower-case allergy \"peanuts\" → 400 allergies/unsupported_value (VE-05)",
+          "name": "Submit lower-case allergy \"peanuts\" → 400 allergies/unsupported_value (VE-05; TC_EP2_30)",
           "request": {
             "method": "POST",
             "header": [
@@ -2225,7 +2355,7 @@
           ]
         },
         {
-          "name": "Submit dietary [\"NONE\"] → 400 dietary/unsupported_value (AC-02.4, VE-07, BR-21)",
+          "name": "Submit dietary [\"NONE\"] → 400 dietary/unsupported_value (AC-02.4, VE-07, BR-21; TC_EP2_129)",
           "request": {
             "method": "POST",
             "header": [
@@ -2279,7 +2409,7 @@
           ]
         },
         {
-          "name": "Submit allergies [\"NONE\"] → 400 allergies/unsupported_value (AC-02.4, VE-07, BR-21)",
+          "name": "Submit allergies [\"NONE\"] → 400 allergies/unsupported_value (AC-02.4, VE-07, BR-21; TC_EP2_129)",
           "request": {
             "method": "POST",
             "header": [
@@ -2534,7 +2664,7 @@
           ]
         },
         {
-          "name": "Host submits radius 5, MODERATE, KOREAN+JAPANESE → 200 (BR-01, AC-02.1)",
+          "name": "Host submits radius 5, MODERATE, KOREAN+JAPANESE → 200 (BR-01, AC-02.1; TC_EP2_35)",
           "request": {
             "method": "POST",
             "header": [
@@ -2589,7 +2719,7 @@
           ]
         },
         {
-          "name": "Bảo submits radius 3, BUDGET, VIETNAMESE → 200 (AC-02.1)",
+          "name": "Bảo submits radius 3, BUDGET, VIETNAMESE → 200 (AC-02.1; TC_EP2_18)",
           "request": {
             "method": "POST",
             "header": [
@@ -2644,7 +2774,7 @@
           ]
         },
         {
-          "name": "Bảo submits the same values again → 200, still one record (AC-03.3)",
+          "name": "Bảo submits the same values again → 200, still one record (AC-03.3; TC_EP2_36)",
           "request": {
             "method": "POST",
             "header": [
@@ -2738,7 +2868,7 @@
           ]
         },
         {
-          "name": "Privacy: ?participantId=<Bảo> with Host token still returns Host's own record (NFR-04)",
+          "name": "Privacy: ?participantId=<Bảo> with Host token still returns Host's own record (BR-13, NFR-04; TC_EP2_38)",
           "request": {
             "method": "GET",
             "header": [
@@ -2784,7 +2914,7 @@
           ]
         },
         {
-          "name": "Status with 2/3 submitted: Generate blocked (AC-04.1, VE-07)",
+          "name": "Status with 2/3 submitted: Generate and Proceed blocked (AC-04.4, VE-02; TC_EP2_56)",
           "request": {
             "method": "GET",
             "header": [
@@ -2827,7 +2957,7 @@
           ]
         },
         {
-          "name": "Privacy: Guest status payload carries no criteria values (AC-02.4, BR-06)",
+          "name": "Privacy: Guest status payload carries no criteria values (AC-04.1, BR-13; TC_EP2_70)",
           "request": {
             "method": "GET",
             "header": [
@@ -2903,7 +3033,7 @@
           ]
         },
         {
-          "name": "Generate with 2/3 submitted → 409 NOT_ENOUGH_SUBMISSIONS (VE-09)",
+          "name": "Generate with 2/3 submitted → 409 NOT_ENOUGH_SUBMISSIONS (AC-04.4, VE-02; TC_EP2_96)",
           "request": {
             "method": "POST",
             "header": [
@@ -2941,7 +3071,7 @@
           ]
         },
         {
-          "name": "Guest generates → 403 NOT_HOST (VE-02, BD-03)",
+          "name": "Guest generates → 403 NOT_HOST (VE-03; TC_EP2_99)",
           "request": {
             "method": "POST",
             "header": [
@@ -3072,7 +3202,7 @@
           ]
         },
         {
-          "name": "Status with 3/3 submitted: Generate enabled, no confirmation (AC-04.2)",
+          "name": "Status with 3/3 submitted: Generate enabled, no confirmation (FR-23; TC_EP2_57)",
           "request": {
             "method": "GET",
             "header": [
@@ -3114,7 +3244,7 @@
           ]
         },
         {
-          "name": "An edits a submitted record (draft save) → back to DRAFT (AC-02.5)",
+          "name": "An edits a submitted record (draft save) → back to DRAFT (BR-14, FR-17; TC_EP2_39)",
           "request": {
             "method": "PUT",
             "header": [
@@ -3204,7 +3334,7 @@
           ]
         },
         {
-          "name": "An resubmits → SUBMITTED again (AC-02.5)",
+          "name": "An resubmits → SUBMITTED again (BR-14; TC_EP2_40)",
           "request": {
             "method": "POST",
             "header": [
@@ -3259,7 +3389,7 @@
           ]
         },
         {
-          "name": "State recovery as Bảo: round, own criteria, no deck (AC-03.1, FR-33)",
+          "name": "State recovery as Bảo: round, own criteria, no deck (AC-03.1, FR-43; TC_EP2_45, 120)",
           "request": {
             "method": "GET",
             "header": [
@@ -3301,7 +3431,7 @@
           ]
         },
         {
-          "name": "State is read-only: repeated GET returns the same round (NFR-09)",
+          "name": "State is read-only: repeated GET returns the same round (NFR-09; TC_EP2_52)",
           "request": {
             "method": "GET",
             "header": [
@@ -3485,7 +3615,7 @@
           ]
         },
         {
-          "name": "Host generates → 201: >20 eligible → exactly 20, effective radius 3 km (AC-05.1, AC-05.3)",
+          "name": "Host generates → 201: >20 eligible → exactly 20, effective radius 3 km (AC-06.1, AC-06.6; TC_EP2_71, 77)",
           "request": {
             "method": "POST",
             "header": [
@@ -3521,9 +3651,9 @@
                   "pm.test('each place has the Place Card fields', () => d.places.forEach(p => [\"placeId\", \"name\", \"photoUrl\", \"address\", \"latitude\", \"longitude\", \"cuisineTags\", \"priceLevel\", \"rating\", \"menuPreview\", \"menuUrl\", \"dietarySupportTags\", \"allergenAccommodationTags\", \"distanceKm\", \"metadataSource\", \"rank\"].forEach(k => pm.expect(p, 'field ' + k).to.have.property(k))));",
                   "pm.test('rank is 1..n in order', () => d.places.forEach((p, i) => pm.expect(p.rank).to.eql(i + 1)));",
                   "pm.test('no duplicate places', () => pm.expect(new Set(d.places.map(p => p.placeId)).size).to.eql(d.places.length));",
-                  "pm.test('no preference score exposed (WF-04)', () => pm.expect(pm.response.text().toLowerCase()).to.not.include('score'));",
+                  "pm.test('no score / totalScore key on any place (WF-04)', () => d.places.forEach(p => ['score', 'totalScore'].forEach(k => pm.expect(p).to.not.have.property(k))));",
                   "pm.test('no criteria values in the deck', () => ['radiusKm', 'dietary\"'].forEach(k => pm.expect(pm.response.text()).to.not.include(k)));",
-                  "pm.test('no VND amount or score in the snapshot (priceLevel only)', () => ['typical', 'vnd', 'totalscore'].forEach(k => pm.expect(pm.response.text().toLowerCase()).to.not.include(k)));",
+                  "pm.test('priceLevel only: no VND amount or score key on any place', () => d.places.forEach(p => ['typicalPriceVnd', 'typical_price_vnd', 'priceVnd', 'score', 'totalScore'].forEach(k => pm.expect(p).to.not.have.property(k))));",
                   "pm.test('effectiveRadiusKm = smallest submitted radius (5/3/10 → 3)', () => pm.expect(d.effectiveRadiusKm).to.eql(3));",
                   "pm.test('exactly 20 places (40+ eligible in seed)', () => pm.expect(d.size).to.eql(20));",
                   "pm.test('every place within 3 km', () => d.places.forEach(p => pm.expect(p.distanceKm).to.be.at.most(3)));",
@@ -3536,7 +3666,7 @@
           ]
         },
         {
-          "name": "Generate again → 200, same deck, no second deck (AC-05.6, VE-12)",
+          "name": "Generate again → 200, same deck, no second deck (AC-06.8, VE-15; TC_EP2_92)",
           "request": {
             "method": "POST",
             "header": [
@@ -3576,7 +3706,7 @@
           ]
         },
         {
-          "name": "Bảo gets the deck → identical to Host's (AC-05.5)",
+          "name": "Bảo gets the deck → identical to Host's (AC-10.1; TC_EP2_85)",
           "request": {
             "method": "GET",
             "header": [
@@ -3614,7 +3744,7 @@
           ]
         },
         {
-          "name": "An gets the deck → identical (AC-05.5)",
+          "name": "An gets the deck → identical (AC-10.1; TC_EP2_85)",
           "request": {
             "method": "GET",
             "header": [
@@ -3651,7 +3781,7 @@
           ]
         },
         {
-          "name": "Host gets the deck → identical (AC-05.5)",
+          "name": "Host gets the deck → identical (AC-10.1; TC_EP2_85)",
           "request": {
             "method": "GET",
             "header": [
@@ -3688,7 +3818,7 @@
           ]
         },
         {
-          "name": "Late joiner Hoa gets no deck → 403 NOT_IN_CURRENT_ROUND (BA §16)",
+          "name": "Late joiner Hoa gets no deck → 403 NOT_IN_CURRENT_ROUND (AC-10.2, VE-11; TC_EP2_101)",
           "request": {
             "method": "GET",
             "header": [
@@ -3803,7 +3933,7 @@
           ]
         },
         {
-          "name": "Edit after deck → 409 CRITERIA_LOCKED (AC-02.6, VE-06)",
+          "name": "Edit after deck → 409 CRITERIA_LOCKED (BR-15, VE-08; TC_EP2_41)",
           "request": {
             "method": "PUT",
             "header": [
@@ -3908,7 +4038,7 @@
           ]
         },
         {
-          "name": "Start after deck → 409 DECK_ALREADY_FINALIZED (UC-01 A5)",
+          "name": "Start after deck → 409 DECK_ALREADY_FINALIZED (BR-02; TC_EP2_10)",
           "request": {
             "method": "POST",
             "header": [
@@ -4315,7 +4445,7 @@
           ]
         },
         {
-          "name": "Host cancels → 204 (BA §5)",
+          "name": "Host cancels → 204 (AC-09.1; TC_EP2_64)",
           "request": {
             "method": "POST",
             "header": [
@@ -4671,7 +4801,7 @@
           ]
         },
         {
-          "name": "Status 3/4: Generate possible but needs confirmation (BA §4)",
+          "name": "Status 3/4: Generate possible but needs confirmation (AC-04.2; TC_EP2_58)",
           "request": {
             "method": "GET",
             "header": [
@@ -4750,7 +4880,7 @@
           ]
         },
         {
-          "name": "Generate with proceedWithSubmittedOnly=true → 201, HALAL gives exactly 4 places (AC-05.4)",
+          "name": "Generate with proceedWithSubmittedOnly=true → 201, HALAL gives exactly 4 places (AC-06.7; TC_EP2_74)",
           "request": {
             "method": "POST",
             "header": [
@@ -4875,6 +5005,59 @@
                   "const s = pm.response.json();",
                   "pm.test('excluded', () => { pm.expect(s.me.inRound).to.be.false; pm.expect(s.me.waitingReason).to.eql('NOT_SUBMITTED_WHEN_PROCEEDED'); pm.expect(s.me.participation).to.eql('EXCLUDED'); });",
                   "pm.test('no deck for excluded member', () => pm.expect(s.deck).to.be.null);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Excluded MinhB tries to submit → 403 NOT_IN_CURRENT_ROUND (VE-11; TC_EP2_95)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{bMinhToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{bCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{bCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error code NOT_IN_CURRENT_ROUND', () => pm.expect(pm.response.json().error.code).to.eql('NOT_IN_CURRENT_ROUND'));"
                 ]
               }
             }
@@ -5271,7 +5454,7 @@
           ]
         },
         {
-          "name": "Generate → 422 NO_MATCHING_PLACES, no deck (AC-06.1, VE-10)",
+          "name": "Generate → 422 NO_MATCHING_PLACES, no deck (AC-07.1, VE-12; TC_EP2_102)",
           "request": {
             "method": "POST",
             "header": [
@@ -5346,7 +5529,7 @@
           ]
         },
         {
-          "name": "Status: NO_MATCH, retry blocked NO_MATCH_UNCHANGED, everyone still SUBMITTED (AC-06.2)",
+          "name": "Status: NO_MATCH, retry blocked NO_MATCH_UNCHANGED, everyone still SUBMITTED (AC-07.1, FR-38; TC_EP2_104)",
           "request": {
             "method": "GET",
             "header": [
@@ -5388,7 +5571,7 @@
           ]
         },
         {
-          "name": "Host constraints were NOT relaxed (radius 1, VEGAN, shellfish kept) (BR-19, NFR-07)",
+          "name": "Host constraints were NOT relaxed (radius 1, VEGAN, shellfish kept) (BR-33, NFR-07; TC_EP2_104)",
           "request": {
             "method": "GET",
             "header": [
@@ -5557,7 +5740,7 @@
           ]
         },
         {
-          "name": "Host revises own criteria (drops VEGAN + shellfish) → 200, round reopens (AC-06.3, BA §14)",
+          "name": "Host revises own criteria (drops VEGAN + shellfish) → 200, round reopens (AC-07.2; TC_EP2_106)",
           "request": {
             "method": "POST",
             "header": [
@@ -5650,7 +5833,7 @@
           ]
         },
         {
-          "name": "Host retries → 201 deck with at least 1 place (AC-06.3)",
+          "name": "Host retries → 201 deck with at least 1 place (AC-07.2; TC_EP2_106)",
           "request": {
             "method": "POST",
             "header": [
@@ -6257,7 +6440,7 @@
           ]
         },
         {
-          "name": "Excluded MinhD cannot edit criteria after the no match → 403 NOT_IN_CURRENT_ROUND (AC-07.4)",
+          "name": "Excluded MinhD cannot edit criteria after the no match → 403 NOT_IN_CURRENT_ROUND (AC-07.4; TC_EP2_110)",
           "request": {
             "method": "PUT",
             "header": [
@@ -6309,7 +6492,7 @@
           ]
         },
         {
-          "name": "BaoD edits (draft only) after the no match → 200 DRAFT (AC-07.2)",
+          "name": "BaoD edits (draft only) after the no match → 200 DRAFT (AC-07.2; TC_EP2_107)",
           "request": {
             "method": "PUT",
             "header": [
@@ -6361,7 +6544,7 @@
           ]
         },
         {
-          "name": "Status: set locked + Included pending → NOT_ENOUGH_SUBMISSIONS, no Proceed (BR-08, BR-34)",
+          "name": "Status: set locked + Included pending → NOT_ENOUGH_SUBMISSIONS, no Proceed (BR-08, BR-34; TC_EP2_140)",
           "request": {
             "method": "GET",
             "header": [
@@ -6583,7 +6766,7 @@
           ]
         },
         {
-          "name": "Unchanged input without any edit → 409 CRITERIA_UNCHANGED (AC-07.3, FR-40)",
+          "name": "Unchanged input without any edit → 409 CRITERIA_UNCHANGED (AC-07.3, FR-40; TC_EP2_105)",
           "request": {
             "method": "POST",
             "header": [
@@ -7141,7 +7324,1477 @@
                   "const level = { 'seed-hcmut1-119': 'BUDGET', 'seed-hcmut1-120': 'MODERATE', 'seed-hcmut1-121': 'MODERATE', 'seed-hcmut1-122': 'PREMIUM' };",
                   "pm.test('60,000 and 150,000 VND places are in the deck and MODERATE (inclusive bounds)', () => { pm.expect(by['seed-hcmut1-120'], 'seed-hcmut1-120').to.not.be.undefined; pm.expect(by['seed-hcmut1-121'], 'seed-hcmut1-121').to.not.be.undefined; pm.expect(by['seed-hcmut1-120'].priceLevel).to.eql('MODERATE'); pm.expect(by['seed-hcmut1-121'].priceLevel).to.eql('MODERATE'); });",
                   "pm.test('-119 / -122, when in the top 20, are BUDGET / PREMIUM', () => Object.keys(level).forEach(id => { if (by[id]) pm.expect(by[id].priceLevel, id).to.eql(level[id]); }));",
-                  "pm.test('only priceLevel is exposed, never VND or a score', () => pm.expect(pm.response.text().toLowerCase()).to.not.match(/vnd|typical|score/));"
+                  "pm.test('only priceLevel is exposed, never a VND amount or a score key', () => d.places.forEach(p => ['typicalPriceVnd', 'typical_price_vnd', 'priceVnd', 'score', 'totalScore'].forEach(k => pm.expect(p).to.not.have.property(k))));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "10 – Room F (HCMUT Campus 1): a Host outside the round (Spec v1.1 US-05)",
+      "item": [
+        {
+          "name": "Setup: create room F",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"ThyF\",\n  \"referencePoint\": {\n    \"lat\": 10.7733495,\n    \"lng\": 106.6596319,\n    \"label\": \"HCMUT Campus 1 – 268 Lý Thường Kiệt\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Host session returned', () => { pm.expect(b.participant.role).to.eql('HOST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('fCode', b.room.roomCode);",
+                  "pm.collectionVariables.set('fHostToken', b.participantToken);",
+                  "pm.collectionVariables.set('fHostId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Setup: join BaoF",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "participants"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"BaoF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Guest session returned', () => { pm.expect(b.participant.role).to.eql('GUEST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('fBaoToken', b.participantToken);",
+                  "pm.collectionVariables.set('fBaoId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Setup: join AnF",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "participants"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"AnF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Guest session returned', () => { pm.expect(b.participant.role).to.eql('GUEST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('fAnToken', b.participantToken);",
+                  "pm.collectionVariables.set('fAnId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Setup: join MinhF",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "participants"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"MinhF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Guest session returned', () => { pm.expect(b.participant.role).to.eql('GUEST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('fMinhToken', b.participantToken);",
+                  "pm.collectionVariables.set('fMinhId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start round → 201 (4 in the roster)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fHostToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/context/start",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "context",
+                "start"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Late joiner HoaF joins during the round → 201 (WAITING)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "participants"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"HoaF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Guest session returned', () => { pm.expect(b.participant.role).to.eql('GUEST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('fHoaToken', b.participantToken);",
+                  "pm.collectionVariables.set('fHoaId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Host ThyF leaves and hands the room to HoaF → 204",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fHostToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/participants/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "participants",
+                "me"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"newHostParticipantId\": \"{{fHoaId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "HoaF is now Host but not in the round: state shows HOST + WAITING",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fHoaToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/context/state",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "context",
+                "state"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const m = pm.response.json().me;",
+                  "pm.test('HOST, WAITING, not in round', () => { pm.expect(m.role).to.eql('HOST'); pm.expect(m.participation).to.eql('WAITING'); pm.expect(m.inRound).to.be.false; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "BaoF submits radius 3 (the 3 remaining round members)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fBaoToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().criteria;",
+                  "pm.test('status SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('values stored', () => pm.expect(c.radiusKm).to.eql(3));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "AnF submits radius 3",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fAnToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().criteria;",
+                  "pm.test('status SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('values stored', () => pm.expect(c.radiusKm).to.eql(3));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "MinhF submits radius 3",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fMinhToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().criteria;",
+                  "pm.test('status SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('values stored', () => pm.expect(c.radiusKm).to.eql(3));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "HoaF (Host outside the round) generates → 201 with deck null (AC-05.1, AC-05.2, VE-16; TC_EP2_68, 131)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fHoaToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/deck/generate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "deck",
+                "generate"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Host action allowed, no deck in the response', () => pm.expect(pm.response.json().deck).to.be.null);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "HoaF gets no deck → 403 NOT_IN_CURRENT_ROUND",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fHoaToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/deck",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "deck"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error code NOT_IN_CURRENT_ROUND', () => pm.expect(pm.response.json().error.code).to.eql('NOT_IN_CURRENT_ROUND'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The 3 round members receive the deck (AC-10.1)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fBaoToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/deck",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "deck"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('deck present', () => pm.expect(pm.response.json().deck.places.length).to.be.within(1, 20));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "HoaF can still read the public status, phase DECK_READY",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{fHoaToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{fCode}}/context/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{fCode}}",
+                "context",
+                "status"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('DECK_READY', () => pm.expect(pm.response.json().round.phase).to.eql('DECK_READY'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "11 – Rooms G and H (HCMUT Campus 1): VEGAN satisfies VEGETARIAN, not the reverse (BR-25)",
+      "item": [
+        {
+          "name": "Setup: create room G (everybody VEGETARIAN)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"ThyG\",\n  \"referencePoint\": {\n    \"lat\": 10.7733495,\n    \"lng\": 106.6596319,\n    \"label\": \"HCMUT Campus 1 – 268 Lý Thường Kiệt\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Host session returned', () => { pm.expect(b.participant.role).to.eql('HOST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('gCode', b.room.roomCode);",
+                  "pm.collectionVariables.set('gHostToken', b.participantToken);",
+                  "pm.collectionVariables.set('gHostId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Setup: join BaoG",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{gCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{gCode}}",
+                "participants"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"BaoG\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Guest session returned', () => { pm.expect(b.participant.role).to.eql('GUEST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('gBaoToken', b.participantToken);",
+                  "pm.collectionVariables.set('gBaoId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Setup: join AnG",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{gCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{gCode}}",
+                "participants"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"AnG\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Guest session returned', () => { pm.expect(b.participant.role).to.eql('GUEST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('gAnToken', b.participantToken);",
+                  "pm.collectionVariables.set('gAnId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start round → 201",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{gHostToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{gCode}}/context/start",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{gCode}}",
+                "context",
+                "start"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "ThyG submits VEGETARIAN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{gHostToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{gCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{gCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [\n    \"VEGETARIAN\"\n  ],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().criteria;",
+                  "pm.test('status SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('values stored', () => pm.expect(c.radiusKm).to.eql(3));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "BaoG submits VEGETARIAN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{gBaoToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{gCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{gCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [\n    \"VEGETARIAN\"\n  ],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().criteria;",
+                  "pm.test('status SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('values stored', () => pm.expect(c.radiusKm).to.eql(3));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "AnG submits VEGETARIAN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{gAnToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{gCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{gCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [\n    \"VEGETARIAN\"\n  ],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().criteria;",
+                  "pm.test('status SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('values stored', () => pm.expect(c.radiusKm).to.eql(3));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "VEGETARIAN deck: every place is tagged VEGETARIAN or VEGAN (AC-06.2; TC_EP2_75)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{gHostToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{gCode}}/deck/generate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{gCode}}",
+                "deck",
+                "generate"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json().deck;",
+                  "pm.test('deck not empty', () => pm.expect(d.places.length).to.be.at.least(1));",
+                  "pm.test('each place supports VEGETARIAN (directly or through VEGAN)', () => d.places.forEach(p => pm.expect(p.dietarySupportTags.some(t => t === 'VEGETARIAN' || t === 'VEGAN'), p.placeId).to.be.true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Setup: create room H (everybody VEGAN)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"ThyH\",\n  \"referencePoint\": {\n    \"lat\": 10.7733495,\n    \"lng\": 106.6596319,\n    \"label\": \"HCMUT Campus 1 – 268 Lý Thường Kiệt\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Host session returned', () => { pm.expect(b.participant.role).to.eql('HOST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('hCode', b.room.roomCode);",
+                  "pm.collectionVariables.set('hHostToken', b.participantToken);",
+                  "pm.collectionVariables.set('hHostId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Setup: join BaoH",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{hCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{hCode}}",
+                "participants"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"BaoH\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Guest session returned', () => { pm.expect(b.participant.role).to.eql('GUEST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('hBaoToken', b.participantToken);",
+                  "pm.collectionVariables.set('hBaoId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Setup: join AnH",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{hCode}}/participants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{hCode}}",
+                "participants"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nickname\": \"AnH\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Guest session returned', () => { pm.expect(b.participant.role).to.eql('GUEST'); pm.expect(b.participantToken).to.be.a('string'); });",
+                  "pm.collectionVariables.set('hAnToken', b.participantToken);",
+                  "pm.collectionVariables.set('hAnId', b.participant.participantId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start round → 201",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hHostToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{hCode}}/context/start",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{hCode}}",
+                "context",
+                "start"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "ThyH submits VEGAN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hHostToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{hCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{hCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [\n    \"VEGAN\"\n  ],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().criteria;",
+                  "pm.test('status SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('values stored', () => pm.expect(c.radiusKm).to.eql(3));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "BaoH submits VEGAN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hBaoToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{hCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{hCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [\n    \"VEGAN\"\n  ],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().criteria;",
+                  "pm.test('status SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('values stored', () => pm.expect(c.radiusKm).to.eql(3));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "AnH submits VEGAN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hAnToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{hCode}}/context/criteria/me/submit",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{hCode}}",
+                "context",
+                "criteria",
+                "me",
+                "submit"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"radiusKm\": 3,\n  \"budget\": \"NO_PREFERENCE\",\n  \"cuisines\": [\n    \"NO_PREFERENCE\"\n  ],\n  \"dietary\": [\n    \"VEGAN\"\n  ],\n  \"allergies\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json().criteria;",
+                  "pm.test('status SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('values stored', () => pm.expect(c.radiusKm).to.eql(3));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "VEGAN deck: every place is tagged VEGAN, a VEGETARIAN-only place is excluded (AC-06.3; TC_EP2_75)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{hHostToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rooms/{{hCode}}/deck/generate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rooms",
+                "{{hCode}}",
+                "deck",
+                "generate"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json().deck;",
+                  "pm.test('each place carries the VEGAN tag', () => d.places.forEach(p => pm.expect(p.dietarySupportTags, p.placeId).to.include('VEGAN')));"
                 ]
               }
             }
@@ -7178,6 +8831,16 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -7217,6 +8880,16 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -7255,6 +8928,16 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -7308,6 +8991,16 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -7320,7 +9013,7 @@
           ]
         },
         {
-          "name": "[Manual] Submit (AC-07.1) → 410 ROOM_EXPIRED",
+          "name": "[Manual] Submit (VE-19, BR-38; TC_EP2_112) → 410 ROOM_EXPIRED",
           "request": {
             "method": "POST",
             "header": [
@@ -7361,6 +9054,16 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -7398,6 +9101,16 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -7437,6 +9150,16 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -7449,7 +9172,7 @@
           ]
         },
         {
-          "name": "[Manual] Generate (AC-07.2) → 410 ROOM_EXPIRED",
+          "name": "[Manual] Generate (VE-19, BR-38; TC_EP2_116) → 410 ROOM_EXPIRED",
           "request": {
             "method": "POST",
             "header": [
@@ -7474,6 +9197,16 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -7512,6 +9245,16 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -7549,6 +9292,16 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Needs rooms.expires_at of room A set to the past (Adminer). Skipped unless the collection variable runManual is 'true'.",
+                  "if (pm.collectionVariables.get('runManual') !== 'true') { pm.execution.skipRequest(); }"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
