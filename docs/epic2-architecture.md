@@ -346,7 +346,7 @@ erDiagram
 
 `deck_places` also holds the card fields not drawn above (`name`, `photo_url`, `address`, coordinates, tags, `price_level`, `rating`, `menu_preview`, `menu_url`). Criteria values are stored as text codes; their allowed values are enforced by `context.validation.ts`, not by database enums, so the supported lists can change without a migration.
 
-**Planned schema changes from Spec v1.1** (contract v0.5.0, ⏳): store `total_score` on each `deck_places` row (Spec §8.3, never returned to clients); record the Included / Excluded state and the time the set was locked on `round_participants`; let a departed Included Participant's submitted criteria outlive the `participants` row after the lock (BR-37).
+**Spec v1.1 additions** (contract v0.5.1): `rounds.included_locked_at` marks the locked Included set (no second Proceed, BR-08); `criteria_records.participant_id` is nullable with `ON DELETE SET NULL`, so a departed Included Participant's `SUBMITTED` record stays in the generation snapshot after the lock (BR-37); `deck_places.total_score` stores the ranking score, never returned (Spec §8.3); `places.typical_price_vnd` is the spend per person that `price_level` follows (BR-17).
 
 ---
 

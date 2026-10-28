@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { ALLERGY_OPTIONS, CUISINE_OPTIONS, DIETARY_OPTIONS } from '../../config/constants.js';
 import { generateMasterDeck, haversineMeters, type EngineCriteria } from '../deck/deck.engine.js';
-import { buildSeedPlaces, SEED_SOURCE } from './place.seed-data.js';
+import { priceLevelFromVnd } from './place.mapping.js';
+import { BOUNDARY_PRICES_VND, buildSeedPlaces, SEED_SOURCE } from './place.seed-data.js';
 
 const places = buildSeedPlaces();
 
@@ -164,5 +165,20 @@ describe('seed scenarios for QA (data decision §7)', () => {
     if (result.outcome !== 'DECK') throw new Error('expected a deck');
     const item = result.places.find((p) => p.placeId === 'seed-hcmut1-117');
     expect(item?.priceLevel).toBeNull();
+  });
+
+  it('budget bounds: places at 59,999 / 60,000 / 150,000 / 150,001 VND (BR-17, spec §11)', () => {
+    const levels = BOUNDARY_PRICES_VND.map((vnd, n) => {
+      const place = places.find((p) => p.placeId === `seed-hcmut1-${119 + n}`)!;
+      expect(place.typicalPriceVnd).toBe(vnd);
+      return place.priceLevel;
+    });
+    expect(levels).toEqual(['BUDGET', 'MODERATE', 'MODERATE', 'PREMIUM']);
+  });
+
+  it('every price level follows its VND price, and a missing price has no level', () => {
+    for (const p of places) {
+      expect(p.priceLevel).toBe(priceLevelFromVnd(p.typicalPriceVnd));
+    }
   });
 });

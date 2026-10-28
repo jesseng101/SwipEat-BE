@@ -134,6 +134,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
 
       await expect(startContextCollection(dummyRoom, hostParticipant)).rejects.toThrowError(
@@ -150,6 +151,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       };
 
       vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(hostParticipant);
@@ -222,6 +224,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       };
       vi.mocked(prisma.round.create).mockResolvedValueOnce(createdRound);
       vi.mocked(prisma.roundParticipant.createMany).mockResolvedValueOnce({ count: 3 });
@@ -281,6 +284,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(guestParticipant);
 
@@ -301,6 +305,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(hostParticipant);
 
@@ -318,6 +323,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(hostParticipant);
       vi.mocked(prisma.round.update).mockResolvedValueOnce({} as never);
@@ -346,6 +352,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValueOnce(null); // late joiner
 
@@ -361,6 +368,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValueOnce({
         id: 'rp-1',
@@ -384,6 +392,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValueOnce({
         id: 'rp-1',
@@ -425,6 +434,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValue(null); // not in round
 
@@ -446,6 +456,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValue({
         id: 'rp-1',
@@ -487,6 +498,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValue({
         id: 'rp-1',
@@ -561,6 +573,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: 'p-guest:1',
+        includedLockedAt: new Date(),
       });
       vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValue({
         id: 'rp-1',
@@ -610,6 +623,7 @@ describe('Context Service', () => {
         startedAt: new Date(),
         excludedPlaceIds: [],
         lastNoMatchFingerprint: null,
+        includedLockedAt: null,
       });
       vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValue({
         id: 'rp-1',

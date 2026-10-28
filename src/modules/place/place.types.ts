@@ -17,6 +17,11 @@ export interface Place {
   cuisineTags: Cuisine[];
   /** Null = unknown: never earns a budget point, never excluded */
   priceLevel: PriceLevel | null;
+  /**
+   * Estimated typical spend per person in VND, the source of `priceLevel` (BR-17). Catalog only:
+   * never part of the Place Card; null when unknown.
+   */
+  typicalPriceVnd: number | null;
   /** 0.0–5.0, one decimal; null sorts after every rated place */
   rating: number | null;
   menuPreview: string;

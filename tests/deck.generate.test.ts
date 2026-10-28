@@ -323,3 +323,136 @@ describe('GET /rooms/:roomCode/deck (6.10)', () => {
     expect(state.body.deck).toEqual(made.body.deck);
   });
 });
+
+describe('locked Included set (Spec v1.1 BR-08, UC-04/05)', () => {
+  it('after Proceed and a no match, an Included Participant back in DRAFT blocks a second Proceed', async () => {
+    const { room, host, guests } = await roomWith(5);
+    expect((await start(room.roomCode, host)).status).toBe(201);
+    for (const m of [host, ...guests.slice(0, 3)]) {
+      expect((await submit(room.roomCode, m, IMPOSSIBLE)).status).toBe(200);
+    }
+    const proceed = { proceedWithSubmittedOnly: true };
+    expect((await generate(room.roomCode, host, proceed)).status).toBe(422);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(round.includedLockedAt).not.toBeNull();
+    const excluded = () =>
+      prisma.roundParticipant.count({ where: { roundId: round.id, excluded: true } });
+    expect(await excluded()).toBe(1);
+
+    // An Included Participant edits after the no match: DRAFT, round back to COLLECTING.
+    const edited = await request(app)
+      .put(url(room.roomCode, '/context/criteria/me'))
+      .set(as(guests[0]!))
+      .send(OPEN);
+    expect(edited.status).toBe(200);
+    const status = await request(app).get(url(room.roomCode, '/context/status')).set(as(host));
+    expect(status.body).toMatchObject({
+      round: { phase: 'COLLECTING' },
+      pendingCount: 1,
+      canGenerate: false,
+      requiresConfirmation: false,
+      blockingReason: 'NOT_ENOUGH_SUBMISSIONS',
+    });
+
+    const second = await generate(room.roomCode, host, proceed);
+    expect(second.status).toBe(409);
+    expect(second.body.error.code).toBe('NOT_ENOUGH_SUBMISSIONS');
+    expect(await excluded()).toBe(1);
+
+    // Resubmitting makes the same Included set eligible again (the engine runs: still no match).
+    expect((await submit(room.roomCode, guests[0]!, OPEN)).status).toBe(200);
+    expect((await generate(room.roomCode, host)).status).toBe(422);
+    expect(await excluded()).toBe(1);
+  });
+});
+
+describe('departure and the generation snapshot (Spec v1.1 BR-37)', () => {
+  const leave = (code: string, m: Member) =>
+    request(app).delete(url(code, '/participants/me')).set(as(m));
+
+  it('after the lock, a departed Included submission still counts and still constrains the deck', async () => {
+    const { room, host, guests } = await readyRoom(4, IMPOSSIBLE);
+    expect((await generate(room.roomCode, host)).status).toBe(422); // locks the Included set
+    expect((await leave(room.roomCode, guests[2]!)).status).toBe(204);
+
+    const status = await request(app).get(url(room.roomCode, '/context/status')).set(as(host));
+    expect(status.body.participants).toHaveLength(3);
+    expect(status.body).toMatchObject({ totalCount: 4, submittedCount: 4 });
+
+    // The others relax their own criteria; the departed member's 9 allergies still apply.
+    for (const m of [host, guests[0]!, guests[1]!]) {
+      expect((await submit(room.roomCode, m, OPEN)).status).toBe(200);
+    }
+    expect((await generate(room.roomCode, host)).status).toBe(422);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(
+      await prisma.criteriaRecord.count({ where: { roundId: round.id, participantId: null } }),
+    ).toBe(1);
+  });
+
+  it('before the lock, a departed member leaves readiness and never reaches the snapshot', async () => {
+    const { room, host, guests } = await readyRoom(4);
+    expect((await leave(room.roomCode, guests[2]!)).status).toBe(204);
+    const status = await request(app).get(url(room.roomCode, '/context/status')).set(as(host));
+    expect(status.body).toMatchObject({ totalCount: 3, submittedCount: 3 });
+
+    expect((await generate(room.roomCode, host)).status).toBe(201);
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(
+      await prisma.criteriaRecord.count({ where: { roundId: round.id, participantId: null } }),
+    ).toBe(0);
+  });
+});
+
+describe('GET /context/state me.participation (contract 3.4, 6.9)', () => {
+  const participation = async (code: string, m: Member) =>
+    (await request(app).get(url(code, '/context/state')).set(as(m))).body.me.participation;
+
+  it('is ROSTER before the lock, then INCLUDED / EXCLUDED, and WAITING for a late joiner', async () => {
+    const { room, host, guests } = await roomWith(4);
+    expect(await participation(room.roomCode, host)).toBeNull(); // Lobby
+    expect((await start(room.roomCode, host)).status).toBe(201);
+    for (const m of [host, guests[0]!, guests[1]!]) await submit(room.roomCode, m, OPEN);
+    expect(await participation(room.roomCode, host)).toBe('ROSTER');
+
+    const joined = await request(app)
+      .post(`/api/v1/rooms/${room.roomCode}/participants`)
+      .send({ nickname: 'Late Joiner' });
+    const late: Member = {
+      id: joined.body.participant.participantId,
+      token: joined.body.participantToken,
+    };
+
+    expect((await generate(room.roomCode, host, { proceedWithSubmittedOnly: true })).status).toBe(
+      201,
+    );
+    expect(await participation(room.roomCode, host)).toBe('INCLUDED');
+    expect(await participation(room.roomCode, guests[2]!)).toBe('EXCLUDED');
+    expect(await participation(room.roomCode, late)).toBe('WAITING');
+  });
+});
+
+describe('stored preference score (Spec v1.1 §8.3)', () => {
+  it('stores each deck item score in deck_places but never returns it', async () => {
+    const { room, host, guests } = await roomWith(3);
+    expect((await start(room.roomCode, host)).status).toBe(201);
+    const vietnamese = { ...OPEN, cuisines: ['VIETNAMESE'] };
+    for (const m of [host, ...guests]) await submit(room.roomCode, m, vietnamese);
+    const res = await generate(room.roomCode, host);
+    expect(res.status).toBe(201);
+    expect(JSON.stringify(res.body).toLowerCase()).not.toContain('score');
+
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    const rows = await prisma.deckPlace.findMany({
+      where: { deck: { roundId: round.id } },
+      orderBy: { rank: 'asc' },
+    });
+    const scores = rows.map((r) => r.totalScore);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a)); // ranking is by score first
+    for (const r of rows) {
+      expect(r.totalScore).toBe(r.cuisineTags.includes('VIETNAMESE') ? 3 : 0);
+    }
+    const deck = await getDeck(room.roomCode, guests[0]!);
+    expect(JSON.stringify(deck.body).toLowerCase()).not.toContain('score');
+  });
+});

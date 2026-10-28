@@ -32,6 +32,8 @@ export interface RoundParticipant {
   submitted: EngineCriteria | null;
   /** Criteria `version`, used for the fingerprint */
   criteriaVersion: number;
+  /** Left the room after the Included set was locked: the submission still counts, no deck (BR-37) */
+  departed?: boolean;
 }
 
 export interface RoundState {
@@ -39,6 +41,8 @@ export interface RoundState {
   phase: RoundPhase;
   excludedPlaceIds: string[];
   lastNoMatchFingerprint: string | null;
+  /** True once a generate passed its checks: the Included set never changes again (BR-08) */
+  inclusionLocked: boolean;
   participants: RoundParticipant[];
   deck: MasterDeckDto | null;
 }
@@ -64,8 +68,11 @@ export interface DeckTx {
   caller(participantId: string): Promise<Caller | null>;
   round(): Promise<RoundState>;
   excludeParticipants(ids: string[]): Promise<void>;
+  /** Records that the Included set is locked; a no-op when it already is */
+  lockInclusion(): Promise<void>;
   setPhase(phase: RoundPhase): Promise<void>;
-  saveDeck(deck: MasterDeckDto): Promise<void>;
+  /** `totalScores[i]` belongs to `deck.places[i]`; stored only, never returned (Spec §8.3) */
+  saveDeck(deck: MasterDeckDto, totalScores: readonly number[]): Promise<void>;
   saveNoMatch(fingerprint: string): Promise<void>;
 }
 
@@ -140,6 +147,9 @@ export function planGeneration(
   const submitted = active.filter((p) => p.submitted !== null);
   if (submitted.length < MIN_SUBMISSIONS_TO_GENERATE) throw notEnoughSubmissions();
   const pending = active.filter((p) => p.submitted === null);
+  // Once the Included set is locked there is no second Proceed (BR-08, UC-04/05): every Included
+  // Participant must have submitted again, whatever the body says.
+  if (round.inclusionLocked && pending.length > 0) throw notEnoughSubmissions();
   if (pending.length > 0 && !proceedWithSubmittedOnly) throw confirmationRequired();
   const excludeIds = pending.map((p) => p.participantId);
   return {
@@ -200,6 +210,7 @@ export async function generateDeck(
     assertValidBody(body);
     if (planned.kind === 'GO') {
       await tx.excludeParticipants(planned.excludeIds);
+      await tx.lockInclusion();
       await tx.setPhase('GENERATING');
     }
     return planned;
@@ -249,9 +260,11 @@ export async function generateDeck(
         size: outcome.places.length,
         places: outcome.places,
       };
-      await tx.saveDeck(deck);
+      await tx.saveDeck(deck, outcome.scores);
       await tx.setPhase('DECK_READY');
-      const ids = round.participants.filter((p) => !p.excluded).map((p) => p.participantId);
+      const ids = round.participants
+        .filter((p) => !p.excluded && !p.departed)
+        .map((p) => p.participantId);
       return { noMatch: false as const, ids, deck };
     });
     if (result.noMatch) {

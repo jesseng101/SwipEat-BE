@@ -3,11 +3,12 @@
 // room row lock (`SELECT … FOR UPDATE`), the same lock Start / Save / Submit / Cancel use, so a
 // concurrent edit and a generate can never interleave (contract 6.8, BR-21).
 
-import type { Prisma } from '@prisma/client';
+import type { CriteriaRecord, Prisma } from '@prisma/client';
 
 import { contextNotStarted, roomNotFound } from '../../common/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { toMasterDeckDto } from '../context/context.mapper.js';
+import { departedKey, departedSubmissions } from '../context/context.state.js';
 import type { RadiusKm } from '../context/context.types.js';
 import { LocalSeedProvider } from '../place/place.provider.local-seed.js';
 import type { Place } from '../place/place.types.js';
@@ -22,6 +23,20 @@ import type {
 } from './deck.service.js';
 
 const provider = new LocalSeedProvider();
+
+/** A SUBMITTED record as engine input; null for a draft or a missing record. */
+function toEngineCriteria(record: CriteriaRecord | undefined): EngineCriteria | null {
+  if (record?.status !== 'SUBMITTED' || record.radiusKm === null || record.budget === null) {
+    return null;
+  }
+  return {
+    radiusKm: record.radiusKm as RadiusKm,
+    budget: record.budget,
+    cuisines: record.cuisines,
+    dietary: record.dietary,
+    allergies: record.allergies,
+  } as EngineCriteria;
+}
 
 /**
  * Each transaction first waits for the room row lock, which a concurrent Save / Submit / Start may
@@ -72,29 +87,30 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
       const byParticipant = new Map(records.map((r) => [r.participantId, r]));
       const participants: RoundParticipant[] = members.map((m) => {
         const record = byParticipant.get(m.participantId);
-        const submitted =
-          record?.status === 'SUBMITTED' && record.radiusKm !== null && record.budget !== null
-            ? ({
-                radiusKm: record.radiusKm as RadiusKm,
-                budget: record.budget,
-                cuisines: record.cuisines,
-                dietary: record.dietary,
-                allergies: record.allergies,
-              } as EngineCriteria)
-            : null;
         return {
           participantId: m.participantId,
           excluded: m.excluded,
-          submitted,
+          submitted: toEngineCriteria(record),
           criteriaVersion: record?.version ?? 0,
         };
       });
+      // BR-37: Included Participants who left after the lock keep their submission in the snapshot.
+      for (const record of departedSubmissions(records, round.includedLockedAt !== null)) {
+        participants.push({
+          participantId: departedKey(record.id),
+          excluded: false,
+          submitted: toEngineCriteria(record),
+          criteriaVersion: record.version,
+          departed: true,
+        });
+      }
       const deckDto = deck ? toMasterDeckDto(deck, round.roundNo) : null;
       return {
         roundNo: round.roundNo,
         phase: round.phase,
         excludedPlaceIds: round.excludedPlaceIds,
         lastNoMatchFingerprint: round.lastNoMatchFingerprint,
+        inclusionLocked: round.includedLockedAt !== null,
         participants,
         deck: deckDto,
       };
@@ -108,11 +124,23 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
       });
     },
 
+    async lockInclusion() {
+      const roundId = await activeRoundId();
+      const { count } = await tx.round.updateMany({
+        where: { id: roundId, includedLockedAt: null },
+        data: { includedLockedAt: new Date() },
+      });
+      // Records of people who left before the lock never belong to the snapshot, even if the
+      // leave hook did not run (they would otherwise count once the round is locked).
+      if (count > 0)
+        await tx.criteriaRecord.deleteMany({ where: { roundId, participantId: null } });
+    },
+
     async setPhase(phase) {
       await tx.round.update({ where: { id: await activeRoundId() }, data: { phase } });
     },
 
-    async saveDeck(deck) {
+    async saveDeck(deck, totalScores) {
       await tx.masterDeck.create({
         data: {
           roundId: await activeRoundId(),
@@ -120,8 +148,9 @@ function createTx(tx: Prisma.TransactionClient, roomId: string): DeckTx {
           size: deck.size,
           generatedAt: new Date(deck.generatedAt),
           places: {
-            create: deck.places.map((p) => ({
+            create: deck.places.map((p, i) => ({
               rank: p.rank,
+              totalScore: totalScores[i] ?? 0,
               placeId: p.placeId,
               name: p.name,
               photoUrl: p.photoUrl,

@@ -4,6 +4,7 @@ import {
   assertRoomAvailable,
   buildContextState,
   buildContextStatus,
+  departedSubmissions,
   type StateParticipant,
   type StateRound,
 } from './context.state.js';
@@ -27,6 +28,8 @@ const round: StateRound = {
   phase: 'COLLECTING',
   startedAt: '2026-10-19T10:00:00Z',
   noMatchUnchanged: false,
+  inclusionLocked: false,
+  departedSubmitted: 0,
 };
 const host = p('h9', { role: 'HOST' });
 
@@ -52,6 +55,40 @@ describe('buildContextStatus', () => {
       p('g3', { criteriaStatus: 'NOT_STARTED' }),
     ]);
     expect(s).toMatchObject({ canGenerate: true, requiresConfirmation: true, pendingCount: 1 });
+  });
+
+  it('counts submissions of Included Participants who left after the lock (BR-37)', () => {
+    const locked = { ...round, inclusionLocked: true, departedSubmitted: 1 };
+    const s = buildContextStatus(locked, [host, p('g1')]);
+    expect(s.participants.map((x) => x.participantId)).toEqual(['h9', 'g1']);
+    expect(s).toMatchObject({ totalCount: 3, submittedCount: 3, canGenerate: true });
+  });
+
+  it('keeps departed submissions only after the lock and only when SUBMITTED', () => {
+    const records = [
+      { id: 'r1', participantId: null, status: 'SUBMITTED' },
+      { id: 'r2', participantId: null, status: 'DRAFT' },
+      { id: 'r3', participantId: 'g1', status: 'SUBMITTED' },
+    ];
+    expect(departedSubmissions(records, false)).toEqual([]);
+    expect(departedSubmissions(records, true).map((r) => r.id)).toEqual(['r1']);
+  });
+
+  it('offers no second Proceed once the Included set is locked (BR-08)', () => {
+    const locked = { ...round, inclusionLocked: true };
+    const pending = [host, p('g1'), p('g2'), p('g3', { criteriaStatus: 'DRAFT' })];
+    expect(buildContextStatus(locked, pending)).toMatchObject({
+      canGenerate: false,
+      requiresConfirmation: false,
+      pendingCount: 1,
+      blockingReason: 'NOT_ENOUGH_SUBMISSIONS',
+    });
+    const allBack = [host, p('g1'), p('g2'), p('g3')];
+    expect(buildContextStatus(locked, allBack)).toMatchObject({
+      canGenerate: true,
+      requiresConfirmation: false,
+      blockingReason: null,
+    });
   });
 
   it('enables generation without confirmation when all submitted', () => {
@@ -87,6 +124,18 @@ describe('buildContextState', () => {
       deck: null,
     });
     expect(s).toMatchObject({ round: null, status: null, deck: null });
+    expect(s.me.participation).toBeNull();
+  });
+  it('reports participation: ROSTER / INCLUDED / EXCLUDED / WAITING (contract 3.4)', () => {
+    const me = (who: StateParticipant, r: StateRound) =>
+      buildContextState({ round: r, me: who, participants: [who], myCriteria: null, deck: null }).me
+        .participation;
+    const locked = { ...round, inclusionLocked: true };
+    expect(me(host, round)).toBe('ROSTER');
+    expect(me(host, locked)).toBe('INCLUDED');
+    const excluded = p('x', { inRound: false, waitingReason: 'NOT_SUBMITTED_WHEN_PROCEEDED' });
+    expect(me(excluded, locked)).toBe('EXCLUDED');
+    expect(me(p('late', { inRound: false }), locked)).toBe('WAITING');
   });
   it('gives a late joiner a waiting reason and no private data', () => {
     const late = p('late', { inRound: false });
