@@ -7,6 +7,7 @@ const SEED_PLACES = buildSeedPlaces();
 import type { EngineCriteria } from './deck.engine.js';
 import {
   generateDeck,
+  submissionFingerprint,
   type DeckNotifier,
   type DeckStore,
   type DeckTx,
@@ -206,7 +207,7 @@ describe('generateDeck (T08)', () => {
 
   it('checks the identical-no-match fingerprint before the minimums', async () => {
     const store = new MemoryStore([person('h'), person('a')]);
-    store.round.lastNoMatchFingerprint = 'a:1|h:1';
+    store.round.lastNoMatchFingerprint = submissionFingerprint(store.round.participants);
     const { n } = notifier();
     expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('CRITERIA_UNCHANGED');
   });
@@ -279,12 +280,40 @@ describe('generateDeck (T08)', () => {
     expect(events).toEqual(['generating', 'no-match']);
     expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('CRITERIA_UNCHANGED');
 
-    // someone edits and resubmits: round reopens, version changes
+    // someone edits and resubmits: round reopens
     store.round.phase = 'COLLECTING';
     expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('CRITERIA_UNCHANGED');
+    store.round.participants[1]!.submitted = { ...OPEN, radiusKm: 1 };
     store.round.participants[1]!.criteriaVersion = 2;
     store.candidates = SEED_PLACES;
     expect(await code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h'))).toBe('OK');
+  });
+
+  it('an edit that is reverted before resubmitting is still an unchanged retry (BD-24)', async () => {
+    const store = new MemoryStore(four());
+    store.candidates = [];
+    const { n } = notifier();
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('NO_MATCHING_PLACES');
+
+    // A edits to another value and back to the original: newer version, same content.
+    store.round.phase = 'COLLECTING';
+    store.round.participants[1]!.criteriaVersion = 3;
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('CRITERIA_UNCHANGED');
+  });
+
+  it('the order in which multi-select values were ticked does not make the input "changed"', async () => {
+    const store = new MemoryStore([
+      person('h', { submitted: { ...OPEN, cuisines: ['VIETNAMESE', 'JAPANESE'] } }),
+      person('a'),
+      person('b'),
+    ]);
+    store.candidates = [];
+    const { n } = notifier();
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('NO_MATCHING_PLACES');
+    store.round.phase = 'COLLECTING';
+    store.round.participants[0]!.submitted = { ...OPEN, cuisines: ['JAPANESE', 'VIETNAMESE'] };
+    store.round.participants[0]!.criteriaVersion = 2;
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('CRITERIA_UNCHANGED');
   });
 
   it('locks the Included set on the first generate; no second Proceed after a no match (BR-08)', async () => {
@@ -306,7 +335,10 @@ describe('generateDeck (T08)', () => {
     ]);
 
     // Once they resubmit, the same Included set generates again.
-    store.round.participants[1] = person('a', { criteriaVersion: 3 });
+    store.round.participants[1] = person('a', {
+      submitted: { ...OPEN, radiusKm: 1 },
+      criteriaVersion: 3,
+    });
     store.candidates = SEED_PLACES;
     expect(await code(generateDeck(deps, 'X', 'h'))).toBe('OK');
   });
