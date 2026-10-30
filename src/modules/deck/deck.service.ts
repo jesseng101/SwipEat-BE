@@ -20,7 +20,7 @@ import {
   notHost,
 } from '../../common/errors.js';
 import { MIN_ROUND_PARTICIPANTS, MIN_SUBMISSIONS_TO_GENERATE } from '../../config/constants.js';
-import { assertRoomAvailable } from '../context/context.state.js';
+import { assertRoomAvailable, criteriaContentKey } from '../context/context.state.js';
 import type { MasterDeckDto, RoundPhase } from '../context/context.types.js';
 import type { Place } from '../place/place.types.js';
 import { generateMasterDeck, type EngineCriteria, type GeoPoint } from './deck.engine.js';
@@ -30,7 +30,7 @@ export interface RoundParticipant {
   excluded: boolean;
   /** Present only when the participant submitted */
   submitted: EngineCriteria | null;
-  /** Criteria `version`, used for the fingerprint */
+  /** Criteria record `version` (the fingerprint uses the submitted values, not this) */
   criteriaVersion: number;
   /** Left the room after the Included set was locked: the submission still counts, no deck (BR-37) */
   departed?: boolean;
@@ -96,11 +96,14 @@ export interface GenerateDeckResult {
   deck: MasterDeckDto | null;
 }
 
-/** Stable identity of the submission set: who took part and which saved version each had. */
+/** Stable identity of the submission set: who took part and what each of them submitted. */
 export function submissionFingerprint(participants: readonly RoundParticipant[]): string {
   return participants
-    .filter((p) => !p.excluded && p.submitted !== null)
-    .map((p) => `${p.participantId}:${p.criteriaVersion}`)
+    .flatMap((p) =>
+      !p.excluded && p.submitted !== null
+        ? [`${p.participantId}:${criteriaContentKey(p.submitted)}`]
+        : [],
+    )
     .sort()
     .join('|');
 }

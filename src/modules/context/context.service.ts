@@ -23,6 +23,7 @@ import {
   assertRoomAvailable,
   buildContextState,
   buildContextStatus,
+  criteriaContentKey,
   departedKey,
   departedSubmissions,
   type StateParticipant,
@@ -201,10 +202,12 @@ export async function loadContextState(
       .filter((rp) => !rp.excluded)
       .map((rp) => {
         const c = criteriaMap.get(rp.participantId);
-        return c && c.status === 'SUBMITTED' ? `${rp.participantId}:${c.version}` : null;
+        return c && c.status === 'SUBMITTED'
+          ? `${rp.participantId}:${criteriaContentKey(c)}`
+          : null;
       })
       .filter((fp): fp is string => fp !== null),
-    ...departed.map((c) => `${departedKey(c.id)}:${c.version}`),
+    ...departed.map((c) => `${departedKey(c.id)}:${criteriaContentKey(c)}`),
   ]
     .sort()
     .join('|');
@@ -291,10 +294,12 @@ export async function loadContextStatus(room: Room, round: Round): Promise<Conte
       .filter((rp) => !rp.excluded)
       .map((rp) => {
         const c = criteriaMap.get(rp.participantId);
-        return c && c.status === 'SUBMITTED' ? `${rp.participantId}:${c.version}` : null;
+        return c && c.status === 'SUBMITTED'
+          ? `${rp.participantId}:${criteriaContentKey(c)}`
+          : null;
       })
       .filter((fp): fp is string => fp !== null),
-    ...departed.map((c) => `${departedKey(c.id)}:${c.version}`),
+    ...departed.map((c) => `${departedKey(c.id)}:${criteriaContentKey(c)}`),
   ]
     .sort()
     .join('|');

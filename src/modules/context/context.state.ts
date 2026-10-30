@@ -53,6 +53,28 @@ export function departedSubmissions<T extends { participantId: string | null; st
 /** Fingerprint key of a departed submission; matches `submissionFingerprint` in deck.service. */
 export const departedKey = (recordId: string) => `departed:${recordId}`;
 
+/**
+ * Identity of what a Participant submitted: the criteria values, not the record version, so an
+ * edit that is reverted before resubmitting is still "unchanged" (FR-40, AC-07.3, BD-24).
+ * Multi-select values are sorted; the order in which they were ticked does not matter.
+ */
+export function criteriaContentKey(criteria: {
+  radiusKm: number | null;
+  budget: string | null;
+  cuisines: readonly string[];
+  dietary: readonly string[];
+  allergies: readonly string[];
+}): string {
+  const list = (values: readonly string[]) => [...values].sort().join(',');
+  return [
+    criteria.radiusKm ?? '',
+    criteria.budget ?? '',
+    list(criteria.cuisines),
+    list(criteria.dietary),
+    list(criteria.allergies),
+  ].join('/');
+}
+
 /** EPIC 1 `assertRoomAvailable` semantics: closed first, then expired (also by `expiresAt`). */
 export function assertRoomAvailable(
   room: { status: 'ACTIVE' | 'CLOSED' | 'EXPIRED'; expiresAt: Date },
