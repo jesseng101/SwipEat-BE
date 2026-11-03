@@ -76,7 +76,7 @@ Automated evidence on `dev`: `tests/deck.generate.test.ts` (closed room, expiry 
 
 ## 3. Generation failure and retry (TC_EP2_111, 132, 141) and expiry during generation (TC_EP2_116)
 
-These cannot be triggered from outside: they need a fault inside the server (the candidate query failing) or the room expiring between the two generate transactions. There is no switch for it on staging, and adding one would put test code in production. Evidence comes from the automated tests instead, which force the fault against a real database:
+These cannot be triggered from outside: they need a fault inside the server (the candidate query failing) or the room expiring between the two generate transactions. There is no switch for it on staging, and adding one would put test code in production. Evidence comes from the automated tests instead, which force the fault against a real database (`tests/epic2.qa-evidence.test.ts` repeats cases 111, 132 and 141 end to end):
 
 | Case          | Test (`tests/deck.generate.test.ts`)                                             | What it proves                                                                                                          |
 | ------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -89,6 +89,28 @@ These cannot be triggered from outside: they need a fault inside the server (the
 - **136, cuisine point cap:** each participant adds at most one cuisine point per place (and at most one budget point), however many cuisines they select. `src/modules/deck/deck.engine.test.ts`: "gives one cuisine point per participant when any selected cuisine matches".
 - **137, `excludedPlaceIds` hook:** the engine drops excluded ids before anything else, and reports no match when all are excluded. `deck.engine.test.ts`: "drops excluded ids before anything else", "reports NO_MATCH when every place is excluded". The column is `rounds.excluded_place_ids` (empty in Epic 2; filled by the Epic 4 rematch), so it cannot be exercised from the UI yet.
 
-## 5. DB_01 to DB_10
+## 5. DB_01 to DB_10 and the other T19 cases, mapped to automated evidence
 
-The case list lives in the QA Google Sheet (tab "Epic 2 - Context"), which the BE owner could not open from here. The queries in section 1 cover the usual checks (one round, one deck, one criteria record per participant, kept departed submission, deck snapshot, cascade cleanup). Send the exact wording of DB_01 to DB_10 and each will be mapped to a query or a test and the results attached.
+All of these run against a real Postgres in `tests/epic2.qa-evidence.test.ts` (plus the files named in sections 2 to 4). They prove the behaviour on `dev`; they do not replace a run on staging.
+
+Two names in the QA sheet differ from the code: the item table is `deck_places` (not `master_deck_items`) and its order column is `rank` (not `position`); and the seed has 164 places in five clusters (`hcmut1` 74, `hcmut2` 30, `ktxa` 20, `ktxb` 20, `nvh` 20), not 160.
+
+| Case          | Test in `tests/epic2.qa-evidence.test.ts`                                                                                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DB_01         | "DB_01": parallel save and submit leave one row; a duplicate insert fails with a unique violation                                                                                                                         |
+| DB_02         | "DB_02": four parallel generates give one `201` and one deck; a second `master_decks` row fails                                                                                                                           |
+| DB_03         | "DB_03": 20 items, `rank` 1 to 20 without gaps, every snapshot field filled, `(deck_id, rank)` unique                                                                                                                     |
+| DB_04         | "DB_04": editing the place after generation leaves `GET /deck` unchanged                                                                                                                                                  |
+| DB_05, DB_06  | "DB_05 and DB_06": round 1 `CANCELLED` and round 2 `COLLECTING`, a roster per round, criteria of the cancelled round removed                                                                                              |
+| DB_07         | "DB_07": deleting the room removes rounds, round members, criteria and deck (the job-driven cleanup is in `epic2.e2e.test.ts`)                                                                                            |
+| DB_08         | "seed scenarios": 164 places in five clusters, 20 for more than 20 eligible, the 4 HALAL places, no match at KTX Khu B                                                                                                    |
+| DB_09         | "DB_09": `total_score` stored per item (2 budget points + 1 cuisine point = 3) and absent from the deck, the `generate` response and `/state`                                                                             |
+| DB_10         | "departed participant criteria": removed before the lock; kept with `participant_id` NULL after the lock when `SUBMITTED`; removed when `DRAFT`                                                                           |
+| 12            | "12": Start on an expired or closed room gives `410` and no round row                                                                                                                                                     |
+| 112           | "112": Submit after expiry gives `410` and nothing saved                                                                                                                                                                  |
+| 115           | "115": all nine Epic 2 endpoints for the Host and a Guest give `410 ROOM_EXPIRED`                                                                                                                                         |
+| 135           | "135": a participant in the grace period gets `410 ROOM_EXPIRED` once the room expires                                                                                                                                    |
+| 111, 132, 141 | "generation failure and retry": `503`, no deck, round `COLLECTING`, Included set and criteria kept, retry with the same input `201`, edit then retry uses the new values, a draft only gives `409 NOT_ENOUGH_SUBMISSIONS` |
+| 136, 137      | "engine hooks": at most one cuisine point per person, ties by `placeId`; `excluded_place_ids` honoured                                                                                                                    |
+
+Not covered by any test: TC_EP2_114 (the Host leaves while the other two are reconnecting, then the room closes) and the UI side of every case (the Room Expired and Room Closed screens, the retry message), which need a browser run.
