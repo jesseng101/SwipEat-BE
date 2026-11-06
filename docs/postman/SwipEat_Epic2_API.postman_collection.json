@@ -6689,7 +6689,7 @@
           ]
         },
         {
-          "name": "[Observation] Edit then revert (draft + identical resubmit) counts as a change: Generate is allowed again",
+          "name": "Edit then revert (draft + identical resubmit) is still the same set: Generate stays blocked NO_MATCH_UNCHANGED (AC-07.3, FR-40, contract v0.5.2; QC B3)",
           "request": {
             "method": "GET",
             "header": [
@@ -6720,15 +6720,15 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status 200', () => pm.response.to.have.status(200));",
-                  "// Contract §10.2 #6 says an identical submitted set → CRITERIA_UNCHANGED. The BE fingerprint uses the record version, so a draft save followed by an identical resubmit looks like a change. Reported to the Tech Lead; update these two requests if the BE changes.",
-                  "pm.test('currently canGenerate = true (see description)', () => { pm.expect(pm.response.json().canGenerate).to.be.true; pm.expect(pm.response.json().blockingReason).to.be.null; });"
+                  "// Contract §10.2 #6 (v0.5.2): the unchanged-input check compares the submitted values, not the record version, so an edit that is reverted is still the same set.",
+                  "pm.test('canGenerate = false, blockingReason NO_MATCH_UNCHANGED', () => { pm.expect(pm.response.json().canGenerate).to.be.false; pm.expect(pm.response.json().blockingReason).to.eql('NO_MATCH_UNCHANGED'); });"
                 ]
               }
             }
           ]
         },
         {
-          "name": "[Observation] …so the retry runs again and answers 422 NO_MATCHING_PLACES (not 409 CRITERIA_UNCHANGED)",
+          "name": "…so the retry is refused: 409 CRITERIA_UNCHANGED, no new generation (AC-07.3, FR-40, VE-13; QC B3)",
           "request": {
             "method": "POST",
             "header": [
@@ -6758,8 +6758,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status 422', () => pm.response.to.have.status(422));",
-                  "pm.test('Error code NO_MATCHING_PLACES', () => pm.expect(pm.response.json().error.code).to.eql('NO_MATCHING_PLACES'));"
+                  "pm.test('Status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Error code CRITERIA_UNCHANGED', () => pm.expect(pm.response.json().error.code).to.eql('CRITERIA_UNCHANGED'));"
                 ]
               }
             }
