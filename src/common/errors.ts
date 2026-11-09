@@ -32,7 +32,10 @@ export type ErrorCode =
   | 'CRITERIA_UNCHANGED'
   | 'GENERATION_IN_PROGRESS'
   | 'NO_MATCHING_PLACES'
-  | 'GENERATION_FAILED';
+  | 'GENERATION_FAILED'
+  | 'NOT_ROUND_PARTICIPANT'
+  | 'DECK_INVALID'
+  | 'ROUND_NOT_READY';
 
 export interface ErrorDetail {
   field: string;
@@ -128,3 +131,11 @@ export const noMatchingPlaces = () =>
   new AppError('NO_MATCHING_PLACES', 422, 'No place matches everyone in the group.');
 export const generationFailed = () =>
   new AppError('GENERATION_FAILED', 503, 'Could not generate the deck. Please try again.');
+
+// EPIC 3 (API contract Epic 3 / Task 86 & 101)
+export const notRoundParticipant = () =>
+  new AppError('NOT_ROUND_PARTICIPANT', 403, 'You are not part of the current round.');
+export const deckInvalid = (message = 'The locked deck is invalid.') =>
+  new AppError('DECK_INVALID', 409, message);
+export const roundNotReady = (message = 'The round is not in DECK_READY phase.') =>
+  new AppError('ROUND_NOT_READY', 409, message);

@@ -8,6 +8,7 @@ import { deckRouter } from './modules/deck/deck.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { lobbyRouter } from './modules/lobby/lobby.routes.js';
 import { roomRouter } from './modules/room/room.routes.js';
+import { votingRouter } from './modules/voting/voting.routes.js';
 
 /**
  * Builds the Express app without listening, so tests (Supertest) and
@@ -27,6 +28,7 @@ export function createApp(): Express {
   api.use(deckRouter);
   api.use(roomRouter);
   api.use(lobbyRouter);
+  api.use(votingRouter);
   app.use('/api/v1', api);
 
   app.use(notFoundHandler);

@@ -5,6 +5,7 @@
 import type { Participant } from '@prisma/client';
 import type { ContextServerToClientEvents } from '../context/context.types.js';
 import type { ParticipantDto, RoomDto } from '../room/room.mapper.js';
+import type { ParticipantVoteStatusDto } from '../voting/voting.types.js';
 import type { LobbyEventType } from './lobby.events.js';
 
 export type { LobbyEventType } from './lobby.events.js';
@@ -21,6 +22,7 @@ export interface LobbyStateDto {
     /** Only for HOST_CHANGED events (§7.5) */
     newHostParticipantId?: string;
   };
+  votingRoster?: ParticipantVoteStatusDto[];
 }
 
 // ─── Socket.IO typed interfaces ───────────────────────────────────────────────
@@ -30,6 +32,7 @@ export interface ServerToClientEvents extends ContextServerToClientEvents {
   'session:ended': (payload: { reason: 'LEFT' }) => void;
   'room:closed': (payload: { roomCode: string }) => void;
   'room:expired': (payload: { roomCode: string }) => void;
+  'vote:status-changed': (payload: { roster: ParticipantVoteStatusDto[] }) => void;
 }
 
 export interface ClientToServerEvents {

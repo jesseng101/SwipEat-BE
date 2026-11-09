@@ -130,3 +130,4 @@ describe('ballot repository helpers (E3-T02)', () => {
     });
   });
 });
+

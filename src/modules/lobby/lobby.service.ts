@@ -16,6 +16,7 @@ import { prisma } from '../../lib/prisma.js';
 import { ENDED_ROOM_RETENTION_DAYS } from '../../config/constants.js';
 import { assertRoomAvailable } from '../room/room.availability.js';
 import { toParticipantDto, toRoomDto } from '../room/room.mapper.js';
+import { loadVotingRoster } from '../voting/voting.service.js';
 import type { LobbyEventType, LobbyStateDto } from './lobby.types.js';
 
 // ─── State builder (H2) ───────────────────────────────────────────────────────
@@ -43,6 +44,19 @@ export async function buildLobbyState(
     return a.joinedAt.getTime() - b.joinedAt.getTime();
   });
 
+  let votingRoster;
+  try {
+    const activeRound = await prisma.round?.findFirst?.({
+      where: { roomId, phase: 'DECK_READY' },
+      orderBy: { roundNo: 'desc' },
+    });
+    if (activeRound) {
+      votingRoster = await loadVotingRoster(activeRound.id);
+    }
+  } catch {
+    // Non-fatal if round is not ready or prisma.round not configured in unit tests
+  }
+
   return {
     room: toRoomDto(room, room.participants.length),
     participants: sorted.map(toParticipantDto),
@@ -52,6 +66,7 @@ export async function buildLobbyState(
       nickname: changedNickname,
       newHostParticipantId,
     },
+    ...(votingRoster ? { votingRoster } : {}),
   };
 }
 

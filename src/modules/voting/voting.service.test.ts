@@ -1,0 +1,344 @@
+import type { DeckPlace, MasterDeck, Round } from '@prisma/client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { AppError } from '../../common/errors.js';
+import { hashToken } from '../../lib/crypto.js';
+import { prisma } from '../../lib/prisma.js';
+import {
+  assertDeckIntegrity,
+  authenticateVotingParticipant,
+  loadVotingRoster,
+} from './voting.service.js';
+
+vi.mock('../../lib/prisma.js', () => ({
+  prisma: {
+    participant: {
+      findUnique: vi.fn(),
+    },
+    round: {
+      findFirst: vi.fn(),
+    },
+    roundParticipant: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+    },
+    masterDeck: {
+      findUnique: vi.fn(),
+    },
+    ballot: {
+      findMany: vi.fn(),
+    },
+  },
+}));
+
+const FUTURE_DATE = new Date(Date.now() + 24 * 60 * 60 * 1000);
+const VALID_TOKEN = 'test-token-voting-12345';
+const VALID_HASH = hashToken(VALID_TOKEN);
+
+const MOCK_ROOM = {
+  id: 'room-uuid-1',
+  roomCode: 'VOTE01',
+  status: 'ACTIVE' as const,
+  expiresAt: FUTURE_DATE,
+  refLat: 10.7725,
+  refLng: 106.658,
+  refLabel: 'HCMUT',
+  maxParticipants: 10,
+  createdAt: new Date(),
+  closedAt: null,
+};
+
+const MOCK_PARTICIPANT = {
+  id: 'part-uuid-1',
+  roomId: 'room-uuid-1',
+  nickname: 'Voter1',
+  normalizedNickname: 'voter1',
+  role: 'HOST' as const,
+  connectionStatus: 'CONNECTED' as const,
+  sessionTokenHash: VALID_HASH,
+  joinedAt: new Date(),
+  lastSeenAt: new Date(),
+  disconnectedAt: null,
+  room: MOCK_ROOM,
+};
+
+const MOCK_ROUND: Round = {
+  id: 'round-uuid-1',
+  roomId: 'room-uuid-1',
+  roundNo: 1,
+  phase: 'DECK_READY',
+  startedAt: new Date(),
+  excludedPlaceIds: [],
+  lastNoMatchFingerprint: null,
+  includedLockedAt: new Date(),
+};
+
+describe('Voting Service (E3-T04 & E3-T06)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe('authenticateVotingParticipant (T04 eligibility guard)', () => {
+    it('throws INVALID_ROOM_CODE on invalid room code format', async () => {
+      await expect(authenticateVotingParticipant('BAD!', VALID_TOKEN)).rejects.toMatchObject({
+        code: 'INVALID_ROOM_CODE',
+        httpStatus: 400,
+      });
+    });
+
+    it('throws INVALID_SESSION when token is missing', async () => {
+      await expect(authenticateVotingParticipant('VOTE01', undefined)).rejects.toMatchObject({
+        code: 'INVALID_SESSION',
+        httpStatus: 401,
+      });
+    });
+
+    it('throws INVALID_SESSION when participant is not found by token hash', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValue(null);
+
+      await expect(authenticateVotingParticipant('VOTE01', VALID_TOKEN)).rejects.toMatchObject({
+        code: 'INVALID_SESSION',
+        httpStatus: 401,
+      });
+    });
+
+    it('throws NOT_A_PARTICIPANT when participant belongs to another room', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValue({
+        ...MOCK_PARTICIPANT,
+        room: { ...MOCK_ROOM, roomCode: 'OTHER1' },
+      } as never);
+
+      await expect(authenticateVotingParticipant('VOTE01', VALID_TOKEN)).rejects.toMatchObject({
+        code: 'NOT_A_PARTICIPANT',
+        httpStatus: 403,
+      });
+    });
+
+    it('throws ROOM_CLOSED when room status is CLOSED', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValue({
+        ...MOCK_PARTICIPANT,
+        room: { ...MOCK_ROOM, status: 'CLOSED' },
+      } as never);
+
+      await expect(authenticateVotingParticipant('VOTE01', VALID_TOKEN)).rejects.toMatchObject({
+        code: 'ROOM_CLOSED',
+        httpStatus: 410,
+      });
+    });
+
+    it('throws ROOM_EXPIRED when room expiresAt has passed', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValue({
+        ...MOCK_PARTICIPANT,
+        room: { ...MOCK_ROOM, expiresAt: new Date(Date.now() - 1000) },
+      } as never);
+
+      await expect(authenticateVotingParticipant('VOTE01', VALID_TOKEN)).rejects.toMatchObject({
+        code: 'ROOM_EXPIRED',
+        httpStatus: 410,
+      });
+    });
+
+    it('throws CONTEXT_NOT_STARTED when no active round exists', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValue(MOCK_PARTICIPANT as never);
+      vi.mocked(prisma.round.findFirst).mockResolvedValue(null);
+
+      await expect(authenticateVotingParticipant('VOTE01', VALID_TOKEN)).rejects.toMatchObject({
+        code: 'CONTEXT_NOT_STARTED',
+        httpStatus: 409,
+      });
+    });
+
+    it('throws ROUND_NOT_READY when active round is not DECK_READY', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValue(MOCK_PARTICIPANT as never);
+      vi.mocked(prisma.round.findFirst).mockResolvedValue({
+        ...MOCK_ROUND,
+        phase: 'COLLECTING',
+      } as never);
+
+      await expect(authenticateVotingParticipant('VOTE01', VALID_TOKEN)).rejects.toMatchObject({
+        code: 'ROUND_NOT_READY',
+        httpStatus: 409,
+      });
+    });
+
+    it('throws 403 NOT_ROUND_PARTICIPANT for late joiner (not in round_participants)', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValue(MOCK_PARTICIPANT as never);
+      vi.mocked(prisma.round.findFirst).mockResolvedValue(MOCK_ROUND as never);
+      vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValue(null);
+
+      await expect(authenticateVotingParticipant('VOTE01', VALID_TOKEN)).rejects.toMatchObject({
+        code: 'NOT_ROUND_PARTICIPANT',
+        httpStatus: 403,
+      });
+    });
+
+    it('throws 403 NOT_ROUND_PARTICIPANT for excluded member', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValue(MOCK_PARTICIPANT as never);
+      vi.mocked(prisma.round.findFirst).mockResolvedValue(MOCK_ROUND as never);
+      vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValue({
+        id: 'rp-uuid-1',
+        roundId: MOCK_ROUND.id,
+        participantId: MOCK_PARTICIPANT.id,
+        excluded: true,
+        joinedRoundAt: new Date(),
+      } as never);
+
+      await expect(authenticateVotingParticipant('VOTE01', VALID_TOKEN)).rejects.toMatchObject({
+        code: 'NOT_ROUND_PARTICIPANT',
+        httpStatus: 403,
+      });
+    });
+
+    it('succeeds and returns VotingContext for eligible current-round participant', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValue(MOCK_PARTICIPANT as never);
+      vi.mocked(prisma.round.findFirst).mockResolvedValue(MOCK_ROUND as never);
+      const member = {
+        id: 'rp-uuid-1',
+        roundId: MOCK_ROUND.id,
+        participantId: MOCK_PARTICIPANT.id,
+        excluded: false,
+        joinedRoundAt: new Date(),
+      };
+      vi.mocked(prisma.roundParticipant.findUnique).mockResolvedValue(member as never);
+
+      const ctx = await authenticateVotingParticipant('VOTE01', VALID_TOKEN);
+      expect(ctx.room.id).toBe(MOCK_ROOM.id);
+      expect(ctx.participant.id).toBe(MOCK_PARTICIPANT.id);
+      expect(ctx.round.id).toBe(MOCK_ROUND.id);
+      expect(ctx.roundParticipant.id).toBe(member.id);
+    });
+  });
+
+  describe('assertDeckIntegrity (FR-31)', () => {
+    const makeDeck = (
+      placeCount: number,
+      duplicate = false,
+    ): MasterDeck & { places: DeckPlace[] } => {
+      const places: DeckPlace[] = Array.from({ length: placeCount }, (_, i) => {
+        const placeId = duplicate && i === 1 ? 'place-1' : `place-${i + 1}`;
+        return {
+          id: `dp-${i + 1}`,
+          deckId: 'deck-uuid-1',
+          rank: i + 1,
+          totalScore: 100 - i,
+          placeId,
+          name: `Place ${i + 1}`,
+          photoUrl: '/photo.jpg',
+          address: 'Address',
+          latitude: 10.7,
+          longitude: 106.6,
+          cuisineTags: ['VIETNAMESE'],
+          priceLevel: 'BUDGET',
+          rating: 4.5,
+          menuPreview: 'Menu',
+          menuUrl: null,
+          dietarySupportTags: [],
+          allergenAccommodationTags: [],
+          distanceKm: 1.0,
+          metadataSource: 'TEAM_SEED',
+        };
+      });
+
+      return {
+        id: 'deck-uuid-1',
+        roundId: MOCK_ROUND.id,
+        effectiveRadiusKm: 5,
+        size: placeCount,
+        generatedAt: new Date(),
+        places,
+      };
+    };
+
+    it('throws DECK_INVALID when deck is null', () => {
+      expect(() => assertDeckIntegrity(null, MOCK_ROUND)).toThrowError(AppError);
+      expect(() => assertDeckIntegrity(null, MOCK_ROUND)).toThrowError(
+        expect.objectContaining({ code: 'DECK_INVALID' }),
+      );
+    });
+
+    it('throws DECK_INVALID when deck places are empty (0 places)', () => {
+      const emptyDeck = makeDeck(0);
+      expect(() => assertDeckIntegrity(emptyDeck, MOCK_ROUND)).toThrowError(
+        expect.objectContaining({ code: 'DECK_INVALID' }),
+      );
+    });
+
+    it('throws DECK_INVALID when deck places exceed 20 (> 20 places)', () => {
+      const hugeDeck = makeDeck(21);
+      expect(() => assertDeckIntegrity(hugeDeck, MOCK_ROUND)).toThrowError(
+        expect.objectContaining({ code: 'DECK_INVALID' }),
+      );
+    });
+
+    it('throws DECK_INVALID when deck contains duplicate place IDs', () => {
+      const dupDeck = makeDeck(5, true);
+      expect(() => assertDeckIntegrity(dupDeck, MOCK_ROUND)).toThrowError(
+        expect.objectContaining({ code: 'DECK_INVALID' }),
+      );
+    });
+
+    it('throws DECK_INVALID when deck is not the active locked deck for the round', () => {
+      const validDeck = makeDeck(12);
+      expect(() =>
+        assertDeckIntegrity(validDeck, { ...MOCK_ROUND, phase: 'COLLECTING' }),
+      ).toThrowError(expect.objectContaining({ code: 'DECK_INVALID' }));
+    });
+
+    it('passes assertion when deck is valid (1..20 unique places in DECK_READY round)', () => {
+      const validDeck = makeDeck(12);
+      expect(() => assertDeckIntegrity(validDeck, MOCK_ROUND)).not.toThrow();
+    });
+  });
+
+  describe('loadVotingRoster & loadVotingEntry (T04 / T06)', () => {
+    it('loadVotingRoster returns participant status without leaking choices or progress', async () => {
+      const members = [
+        {
+          participantId: 'p1',
+          participant: {
+            id: 'p1',
+            nickname: 'HostUser',
+            role: 'HOST',
+            joinedAt: new Date('2026-11-09T08:00:00Z'),
+          },
+        },
+        {
+          participantId: 'p2',
+          participant: {
+            id: 'p2',
+            nickname: 'Guest1',
+            role: 'GUEST',
+            joinedAt: new Date('2026-11-09T08:05:00Z'),
+          },
+        },
+      ];
+
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue(members as never);
+      vi.mocked(prisma.ballot.findMany).mockResolvedValue([{ participantId: 'p1' }] as never);
+
+      const roster = await loadVotingRoster('round-uuid-1');
+
+      expect(roster).toHaveLength(2);
+      expect(roster[0]).toEqual({
+        participantId: 'p1',
+        displayName: 'HostUser',
+        isHost: true,
+        status: 'SUBMITTED',
+      });
+      expect(roster[1]).toEqual({
+        participantId: 'p2',
+        displayName: 'Guest1',
+        isHost: false,
+        status: 'PENDING',
+      });
+
+      // Strict privacy check: no leaked fields
+      for (const entry of roster) {
+        expect(entry).not.toHaveProperty('choices');
+        expect(entry).not.toHaveProperty('progress');
+        expect(entry).not.toHaveProperty('superLike');
+        expect(entry).not.toHaveProperty('totals');
+      }
+    });
+  });
+});

@@ -55,3 +55,4 @@ ALTER TABLE "ballots" ADD CONSTRAINT "ballots_deck_id_fkey" FOREIGN KEY ("deck_i
 
 -- AddForeignKey
 ALTER TABLE "ballot_choices" ADD CONSTRAINT "ballot_choices_ballot_id_fkey" FOREIGN KEY ("ballot_id") REFERENCES "ballots"("ballot_id") ON DELETE CASCADE ON UPDATE CASCADE;
+
