@@ -82,8 +82,8 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
             normalizedHash: 'hash-dup-choice-test',
             choices: {
               create: [
-                { placeId: deck.places[0]!.placeId, decision: 'LIKE' },
-                { placeId: deck.places[0]!.placeId, decision: 'PASS' }, // Duplicate placeId in same ballot
+                { deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'LIKE' },
+                { deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'PASS' }, // Duplicate placeId in same ballot
               ],
             },
           },
@@ -99,8 +99,8 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
             normalizedHash: 'hash-dup-choice-test',
             choices: {
               create: [
-                { placeId: deck.places[0]!.placeId, decision: 'LIKE' },
-                { placeId: deck.places[0]!.placeId, decision: 'PASS' },
+                { deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'LIKE' },
+                { deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'PASS' },
               ],
             },
           },
@@ -112,9 +112,52 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
         expect(prismaErr.code).toBe('P2002');
       }
     });
+
+    it('enforces composite foreign key from ballot_choices to deck_places(deck_id, place_id)', async () => {
+      const fixture = await createTrackedLockedDeck({ cardCount: 12 });
+      const { round, guests, deck } = fixture;
+      const guest = guests[0]!;
+
+      // placeId that is NOT in the locked deck
+      await expect(
+        prisma.ballot.create({
+          data: {
+            roundId: round.id,
+            participantId: guest.id,
+            deckId: deck.id,
+            normalizedHash: 'hash-invalid-choice-place',
+            choices: {
+              create: [{ deckId: deck.id, placeId: 'non-existent-place-id', decision: 'LIKE' }],
+            },
+          },
+        }),
+      ).rejects.toThrowError(Prisma.PrismaClientKnownRequestError);
+    });
+
+    it('enforces composite foreign key from ballot.super_like_place_id to deck_places(deck_id, place_id)', async () => {
+      const fixture = await createTrackedLockedDeck({ cardCount: 12 });
+      const { round, guests, deck } = fixture;
+      const guest = guests[0]!;
+
+      // superLikePlaceId that is NOT in the locked deck
+      await expect(
+        prisma.ballot.create({
+          data: {
+            roundId: round.id,
+            participantId: guest.id,
+            deckId: deck.id,
+            superLikePlaceId: 'non-existent-superlike-place-id',
+            normalizedHash: 'hash-invalid-superlike-place',
+            choices: {
+              create: [{ deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'LIKE' }],
+            },
+          },
+        }),
+      ).rejects.toThrowError(Prisma.PrismaClientKnownRequestError);
+    });
   });
 
-  describe('Cascade delete behaviour', () => {
+  describe('Referential action and Cascade delete behaviour', () => {
     it('deleting a room cascade-deletes its round, deck, ballot and ballot choices', async () => {
       const fixture = await createTrackedLockedDeck({ cardCount: 12 });
       const { room, round, host, deck } = fixture;
@@ -143,7 +186,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
       expect(await prisma.masterDeck.findUnique({ where: { id: deck.id } })).toBeNull();
     });
 
-    it('deleting a participant cascade-deletes their ballot and choices', async () => {
+    it('deleting a participant sets ballot.participantId to null without deleting ballot or choices (BR-37)', async () => {
       const fixture = await createTrackedLockedDeck({ cardCount: 12 });
       const { round, host, deck } = fixture;
 
@@ -151,16 +194,18 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
         roundId: round.id,
         participantId: host.id,
         deckId: deck.id,
-        normalizedHash: 'cascade-part-test-hash',
+        normalizedHash: 'setnull-part-test-hash',
         choices: [{ placeId: deck.places[0]!.placeId, decision: 'LIKE' }],
       });
 
       // Delete the participant
       await prisma.participant.delete({ where: { id: host.id } });
 
-      // Ballot and choices must be deleted
-      expect(await prisma.ballot.findUnique({ where: { id: ballot.id } })).toBeNull();
-      expect(await prisma.ballotChoice.count({ where: { ballotId: ballot.id } })).toBe(0);
+      // Ballot and choices are preserved; participantId is set to null (SetNull referential action)
+      const updatedBallot = await prisma.ballot.findUnique({ where: { id: ballot.id } });
+      expect(updatedBallot).not.toBeNull();
+      expect(updatedBallot?.participantId).toBeNull();
+      expect(await prisma.ballotChoice.count({ where: { ballotId: ballot.id } })).toBe(1);
     });
   });
 

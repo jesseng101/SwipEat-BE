@@ -1,8 +1,8 @@
 import type { DeckPlace, MasterDeck, Prisma, PrismaClient, Room, Round } from '@prisma/client';
 
-import { generateParticipantToken, generateRoomCode, hashToken } from '../../lib/crypto.js';
-import { prisma } from '../../lib/prisma.js';
-import { toNormalizedKey } from '../room/room.validation.js';
+import { generateParticipantToken, generateRoomCode, hashToken } from '../../src/lib/crypto.js';
+import { prisma } from '../../src/lib/prisma.js';
+import { toNormalizedKey } from '../../src/modules/room/room.validation.js';
 
 export interface FixtureParticipant {
   id: string;
@@ -24,10 +24,13 @@ export interface CreateLockedDeckOptions {
   cardCount: 1 | 12 | 20 | number;
   roomCode?: string;
   participantCount?: number;
+  deterministicTokens?: boolean;
+  expiresInDays?: number;
   db?: PrismaClient | Prisma.TransactionClient;
 }
 
 const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 /** Default reference point (HCMUT Campus 1). */
 export const DEFAULT_REF_POINT = {
@@ -35,6 +38,13 @@ export const DEFAULT_REF_POINT = {
   lng: 106.658,
   label: 'HCMUT – 268 Lý Thường Kiệt',
 };
+
+/** Standard fixture codes for seed/testing */
+export const FIXTURE_ROOM_CODES = {
+  CARD_1: 'E3DEC1',
+  CARD_12: 'E3DC12',
+  CARD_20: 'E3DC20',
+} as const;
 
 /**
  * Creates a room with participants, a round in DECK_READY phase,
@@ -47,6 +57,12 @@ export async function createLockedDeckFixture(
   const count = options.cardCount;
   const participantCount = Math.max(options.participantCount ?? 2, 1);
   const code = options.roomCode ?? generateRoomCode();
+  const days = options.expiresInDays ?? 30; // 30 days default so staging fixtures do not expire prematurely
+  const useDeterministicTokens =
+    options.deterministicTokens ??
+    Object.values(FIXTURE_ROOM_CODES).includes(
+      code as (typeof FIXTURE_ROOM_CODES)[keyof typeof FIXTURE_ROOM_CODES],
+    );
 
   // Create room
   const room = await db.room.create({
@@ -56,7 +72,7 @@ export async function createLockedDeckFixture(
       refLng: DEFAULT_REF_POINT.lng,
       refLabel: DEFAULT_REF_POINT.label,
       status: 'ACTIVE',
-      expiresAt: new Date(Date.now() + 24 * HOUR),
+      expiresAt: new Date(Date.now() + days * DAY),
     },
   });
 
@@ -65,7 +81,10 @@ export async function createLockedDeckFixture(
   for (let i = 0; i < participantCount; i++) {
     const role: 'HOST' | 'GUEST' = i === 0 ? 'HOST' : 'GUEST';
     const nickname = i === 0 ? 'Host' : `Guest${i}`;
-    const token = generateParticipantToken();
+    const token = useDeterministicTokens
+      ? `tok_${code.toLowerCase()}_${role.toLowerCase()}${i > 0 ? `_${i}` : ''}`
+      : generateParticipantToken();
+
     const p = await db.participant.create({
       data: {
         roomId: room.id,
@@ -129,6 +148,7 @@ export async function createLockedDeckFixture(
       roundId: round.id,
       effectiveRadiusKm: 5,
       size: count,
+      version: 1,
       places: {
         create: placesData,
       },
@@ -150,13 +170,6 @@ export async function createLockedDeckFixture(
   };
 }
 
-/** Standard fixture codes for seed/testing */
-export const FIXTURE_ROOM_CODES = {
-  CARD_1: 'E3DEC1',
-  CARD_12: 'E3DC12',
-  CARD_20: 'E3DC20',
-} as const;
-
 /**
  * Seeds deterministic 1, 12, and 20-card locked deck fixtures for manual test / staging.
  * Safe to run repeatedly (cleans up existing rooms with the fixture codes).
@@ -170,16 +183,22 @@ export async function seedLockedDeckFixtures(
   const f1 = await createLockedDeckFixture({
     cardCount: 1,
     roomCode: FIXTURE_ROOM_CODES.CARD_1,
+    deterministicTokens: true,
+    expiresInDays: 30,
     db,
   });
   const f12 = await createLockedDeckFixture({
     cardCount: 12,
     roomCode: FIXTURE_ROOM_CODES.CARD_12,
+    deterministicTokens: true,
+    expiresInDays: 30,
     db,
   });
   const f20 = await createLockedDeckFixture({
     cardCount: 20,
     roomCode: FIXTURE_ROOM_CODES.CARD_20,
+    deterministicTokens: true,
+    expiresInDays: 30,
     db,
   });
 

@@ -3,7 +3,7 @@ import {
   createLockedDeckFixture,
   type CreateLockedDeckOptions,
   type LockedDeckFixture,
-} from '../../src/modules/ballot/ballot.fixtures.js';
+} from '../../prisma/fixtures/ballot.fixtures.js';
 
 export { createLockedDeckFixture, type CreateLockedDeckOptions, type LockedDeckFixture };
 

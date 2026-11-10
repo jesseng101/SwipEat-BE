@@ -179,6 +179,7 @@ model MasterDeck {
   round             Round       @relation(fields: [roundId], references: [id], onDelete: Cascade)
   effectiveRadiusKm Int         @map("effective_radius_km")
   size              Int
+  version           Int         @default(1)
   generatedAt       DateTime    @default(now()) @map("generated_at") @db.Timestamptz(3)
   places            DeckPlace[]
   ballots           Ballot[]
@@ -207,7 +208,9 @@ model DeckPlace {
   dietarySupportTags        String[]    @map("dietary_support_tags")
   allergenAccommodationTags String[]    @map("allergen_accommodation_tags")
   distanceKm                Float       @map("distance_km")
-  metadataSource            String      @map("metadata_source") @db.VarChar(32)
+  metadataSource            String         @map("metadata_source") @db.VarChar(32)
+  ballotChoices             BallotChoice[]
+  superLikeBallots          Ballot[]       @relation("BallotSuperLikeDeckPlace")
 
   @@unique([deckId, rank])
   @@unique([deckId, placeId])
@@ -274,31 +277,35 @@ model Ballot {
   id                 String         @id @default(uuid()) @map("ballot_id") @db.Uuid
   roundId            String         @map("round_id") @db.Uuid
   round              Round          @relation(fields: [roundId], references: [id], onDelete: Cascade)
-  participantId      String         @map("participant_id") @db.Uuid
-  participant        Participant    @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  /// NULL once the participant left the room: after the ballot is accepted, it stays immutable
+  /// in the tally snapshot (similar to CriteriaRecord BR-37).
+  participantId      String?        @map("participant_id") @db.Uuid
+  participant        Participant?   @relation(fields: [participantId], references: [id], onDelete: SetNull)
   deckId             String         @map("deck_id") @db.Uuid
   deck               MasterDeck     @relation(fields: [deckId], references: [id], onDelete: Cascade)
   deckVersion        Int            @default(1) @map("deck_version")
   superLikePlaceId   String?        @map("super_like_place_id") @db.VarChar(64)
+  superLikeDeckPlace DeckPlace?     @relation("BallotSuperLikeDeckPlace", fields: [deckId, superLikePlaceId], references: [deckId, placeId], onDelete: Cascade)
   normalizedHash     String         @map("normalized_hash") @db.VarChar(64)
   submissionIdentity String?        @map("submission_identity") @db.VarChar(255)
   acceptedAt         DateTime       @default(now()) @map("accepted_at") @db.Timestamptz(3)
   choices            BallotChoice[]
 
   @@unique([roundId, participantId])
-  @@index([roundId])
   @@index([deckId])
   @@map("ballots")
 }
 
 model BallotChoice {
-  id       String         @id @default(uuid()) @map("ballot_choice_id") @db.Uuid
-  ballotId String         @map("ballot_id") @db.Uuid
-  ballot   Ballot         @relation(fields: [ballotId], references: [id], onDelete: Cascade)
-  placeId  String         @map("place_id") @db.VarChar(64)
-  decision BallotDecision
+  id        String         @id @default(uuid()) @map("ballot_choice_id") @db.Uuid
+  ballotId  String         @map("ballot_id") @db.Uuid
+  ballot    Ballot         @relation(fields: [ballotId], references: [id], onDelete: Cascade)
+  deckId    String         @map("deck_id") @db.Uuid
+  placeId   String         @map("place_id") @db.VarChar(64)
+  decision  BallotDecision
+  deckPlace DeckPlace      @relation(fields: [deckId, placeId], references: [deckId, placeId], onDelete: Cascade)
 
   @@unique([ballotId, placeId])
-  @@index([ballotId])
+  @@index([deckId, placeId])
   @@map("ballot_choices")
 }
