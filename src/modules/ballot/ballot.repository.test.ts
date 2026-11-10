@@ -119,8 +119,8 @@ describe('ballot repository helpers (E3-T02)', () => {
         acceptedAt: undefined,
         choices: {
           create: [
-            { placeId: 'place-1', decision: 'LIKE' },
-            { placeId: 'place-2', decision: 'PASS' },
+            { deckId: 'deck-1', placeId: 'place-1', decision: 'LIKE' },
+            { deckId: 'deck-1', placeId: 'place-2', decision: 'PASS' },
           ],
         },
       },

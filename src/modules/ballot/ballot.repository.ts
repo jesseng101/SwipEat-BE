@@ -59,6 +59,7 @@ export async function createAcceptedBallot(
       acceptedAt: input.acceptedAt,
       choices: {
         create: input.choices.map((c) => ({
+          deckId: input.deckId,
           placeId: c.placeId,
           decision: c.decision,
         })),
