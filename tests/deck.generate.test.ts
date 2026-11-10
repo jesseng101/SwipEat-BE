@@ -117,6 +117,27 @@ describe('POST /rooms/:roomCode/deck/generate (T08)', () => {
     expect(res.body.error.code).toBe('NOT_ENOUGH_SUBMISSIONS');
   });
 
+  it('Bug 71: edit then revert after a no match is still unchanged (409, status blocks)', async () => {
+    const { room, host, guests } = await readyRoom(3, IMPOSSIBLE);
+    expect((await generate(room.roomCode, host)).status).toBe(422);
+
+    // A guest saves a draft with other values (round reopens), then goes back to the original.
+    const put = await request(app)
+      .put(url(room.roomCode, '/context/criteria/me'))
+      .set(as(guests[0]!))
+      .send({ ...IMPOSSIBLE, radiusKm: 3 });
+    expect(put.status).toBe(200);
+    expect((await submit(room.roomCode, guests[0]!, IMPOSSIBLE)).status).toBe(200);
+
+    const status = await request(app).get(url(room.roomCode, '/context/status')).set(as(host));
+    expect(status.body.canGenerate).toBe(false);
+    expect(status.body.blockingReason).toBe('NO_MATCH_UNCHANGED');
+
+    const retry = await generate(room.roomCode, host);
+    expect(retry.status).toBe(409);
+    expect(retry.body.error.code).toBe('CRITERIA_UNCHANGED');
+  });
+
   it('no match: 422, no deck row, identical retry blocked, edit reopens', async () => {
     const { room, host, guests } = await readyRoom(3, IMPOSSIBLE);
     const res = await generate(room.roomCode, host);
