@@ -2,12 +2,14 @@
 
 |              |                                                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.1.0 – 10 Nov 2026                                                                                                                                          |
-| **Scope**    | EPIC 3 – Locked Deck Delivery, Voting Entry, Roster Vote Status, Real-time Status Changes, Ballot Persistence                                                 |
-| **Based on** | Epic 3 Requirement Specification **v1.2** (Final – BA Approved, 03 Nov 2026)                                                                                  |
+| **Version**  | v0.2.0 – 11 Nov 2026                                                                                                                                          |
+| **Scope**    | EPIC 3 – Locked Deck Delivery, Voting Entry, Ballot Submission & Status Recovery, Roster Vote Status, Real-time Status / Terminal Events                      |
+| **Based on** | Epic 3 Requirement Specification **v1.2** (Final – BA Approved, 03 Nov 2026; file `SwipEat_Epic_3_Requirement_Specification_v2.docx`)                         |
 | **Extends**  | [`api-contract-epic2.md`](api-contract-epic2.md) and [`api-contract.md`](api-contract.md) – conventions, Bearer auth, room availability, error response shape |
 
 Same rules as the EPIC 1 & EPIC 2 contracts: FE mocks against it, QA writes expected test cases from it, BE implements it. Any change to a request/response shape, error code, or socket event must update this contract in the same PR.
+
+Legend: ✅ implemented on `feature/epic3-voting-entry-status` · 🚧 contract only, not implemented yet.
 
 ---
 
@@ -16,62 +18,168 @@ Same rules as the EPIC 1 & EPIC 2 contracts: FE mocks against it, QA writes expe
 - **Base URL**: `/api/v1`
 - **Headers**: `Authorization: Bearer <participantToken>`, `Content-Type: application/json`
 - **Format**: JSON, `camelCase` keys, ISO-8601 UTC timestamps with millisecond precision (`YYYY-MM-DDTHH:mm:ss.sssZ`).
+- **Nullable fields** are always present with value `null` – never omitted.
 
-### Secrecy & Privacy Rule (BR-14, BR-19, FR-14, NFR-02)
+### 1.1 Secrecy & Privacy Rule (BR-03, BR-12, BR-19, FR-14, NFR-02, Spec §5.3)
 
-> **The server never stores or exposes swipe drafts, swipe progress, interim selections, or vote counts.**
+> **The server never receives, stores or exposes swipe drafts, swipe progress, interim selections, or vote counts.**
 >
-> - `GET /rooms/:roomCode/voting/status` and `vote:status-changed` payloads only carry **status** (`PENDING` | `SUBMITTED`) per participant.
-> - No response or socket broadcast contains choices, running totals, swipe counts, or `superLikePlaceId`.
-> - `PENDING` means no accepted ballot has been stored on the server for this participant in this round.
+> - There is **no** endpoint or socket event for in-progress choices, Undo, Review toggles or interim Super Like. The only request that carries choices is the final `POST /voting/ballot` (§4.3), sent after Confirm Submit (BR-28, D-13).
+> - `GET /voting/status`, `roster[]` and `vote:status-changed` only carry **status** (`PENDING` | `SUBMITTED`) per participant.
+> - No response other than the caller's own `POST /voting/ballot` / `GET /voting/ballot/me` contains choices or `superLikePlaceId`, and no response contains running totals, swipe counts or the current card.
+> - `PENDING` means no accepted ballot is stored for this participant in this round – **not** online/offline (presence stays EPIC 1, BR-30).
+> - Server logs never contain choices or `superLikePlaceId`.
+> - "Anonymous" means hidden from other participants, not from server authorization: every voting call is authenticated and checked against current-round membership.
 
 ---
 
-## 2. Error Codes
+## 2. Shared data shapes (TypeScript)
 
-Extends Epic 1 and Epic 2 error codes. Error response format:
+```ts
+type VoteStatus = 'PENDING' | 'SUBMITTED';
+type BallotDecision = 'LIKE' | 'PASS';
+type PriceLevel = 'BUDGET' | 'MODERATE' | 'PREMIUM'; // same enum as EPIC 2
+
+interface ParticipantVoteStatusDto {
+  participantId: string;
+  displayName: string;
+  isHost: boolean; // current room role (Host transfer follows EPIC 1)
+  status: VoteStatus;
+}
+
+// Place snapshot from the locked EPIC 2 deck – never re-read from the live dataset (BR-20, D-11)
+interface VotingPlaceSnapshotDto {
+  placeId: string;
+  rank: number; // 1..N, stable order
+  name: string;
+  photoUrl: string; // may fail to load → FE neutral placeholder (BR-29, FR-37, NFR-08)
+  menuPreview: string;
+  address: string;
+  priceLevel: PriceLevel | null; // null → "Not available" (FR-04, VE-04)
+  rating: number | null; // null → "Not available"
+  distanceKm: number; // Haversine estimate – FE labels it "estimated" (D-11)
+}
+
+interface BallotChoiceDto {
+  placeId: string;
+  decision: BallotDecision;
+}
+
+interface AcceptedBallotDto {
+  ballotId: string;
+  roundId: string;
+  deckId: string;
+  deckVersion: number;
+  choices: BallotChoiceDto[]; // sorted by deck rank ASC
+  superLikePlaceId: string | null;
+  acceptedAt: string;
+}
+```
+
+---
+
+## 3. Error Codes
+
+Same shape and rules as EPIC 1 §5 – clients switch on `code`, never on `message`:
 
 ```json
 {
   "error": {
     "code": "ERROR_CODE",
     "message": "User-safe description",
-    "details": []
+    "details": [{ "field": "choices", "rule": "INCOMPLETE" }]
   }
 }
 ```
 
-| HTTP Status | Code                         | Meaning / Trigger                                                                     | Spec Ref     |
-| ----------- | ---------------------------- | ------------------------------------------------------------------------------------- | ------------ |
-| **400**     | `INVALID_ROOM_CODE`          | Room code does not match `^[A-Z0-9]{6}$`                                              | §1           |
-| **401**     | `INVALID_SESSION`            | Bearer token missing, invalid, or expired session                                     | §1           |
-| **403**     | `NOT_ROUND_PARTICIPANT`      | Caller is a late joiner or was excluded from the current round                        | BR-02, VE-01 |
-| **409**     | `ROUND_NOT_READY`            | Round is not in active voting phase (`DECK_READY`)                                    | BR-01, VE-03 |
-| **409**     | `DECK_INVALID`               | Locked deck is missing, empty (0 places), > 20 places, or has duplicate place IDs     | FR-31, VE-23 |
-| **409**     | `ALREADY_SUBMITTED_CONFLICT` | Participant already submitted an accepted ballot and attempted to submit another with | BR-16, FR-25 |
-| **410**     | `ROOM_CLOSED`                | Room was explicitly closed by the host                                                | VE-04        |
-| **410**     | `ROOM_EXPIRED`               | Room passed its TTL expiry timestamp                                                  | VE-04        |
+New codes for EPIC 3:
+
+| HTTP    | Code                         | Meaning / Trigger                                                                                                                                 | Spec Ref                            |
+| ------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| **403** | `NOT_ROUND_PARTICIPANT`      | Caller is a room member but a late joiner or excluded from the current round. No deck data leaked                                                 | BR-02, FR-02, VE-01, AC-01.2        |
+| **409** | `ROUND_NOT_READY`            | The active round is not in the voting phase (`DECK_READY`), e.g. still collecting criteria / generating                                           | BR-01, FR-01                        |
+| **409** | `DECK_INVALID`               | Locked deck is missing, empty (0 places), > 20 places, size mismatch or has duplicate place IDs – upstream EPIC 2 error, no vote recorded         | FR-31, VE-03, VE-23, AC-01.3        |
+| **409** | `DECK_MISMATCH`              | Submitted `roundId` / `deckId` / `deckVersion` is not the active locked deck of the current round (e.g. stale tab from a previous round)          | BR-13, FR-28, VE-11                 |
+| **409** | `ALREADY_SUBMITTED_CONFLICT` | Participant already has an accepted ballot for this round and the new request has **different** normalized choices or Super Like. Not overwritten | BR-16, FR-25, FR-40, VE-17, AC-08.7 |
+| **422** | `INVALID_BALLOT`             | Payload is well-formed but not a valid complete ballot – see `details[].rule` (§4.3.3). Whole payload rejected, nothing stored                    | BR-15, BR-22, BR-23, VE-11, VE-24   |
+
+Reused from EPIC 1 / EPIC 2: `VALIDATION_ERROR` (400 – malformed body), `INVALID_ROOM_CODE` (400), `INVALID_SESSION` (401), `NOT_A_PARTICIPANT` (403), `CONTEXT_NOT_STARTED` (409 – no active round), `ROOM_CLOSED` / `ROOM_EXPIRED` (410 – FR-02, FR-29, VE-02, AC-09.2), `INTERNAL_ERROR` (500).
+
+Successful outcomes (not errors) of `POST /voting/ballot`: `201 ACCEPTED`, `200 ALREADY_ACCEPTED` (§4.3.2).
+
+### 3.1 Check order for every EPIC 3 endpoint
+
+One shared guard (`requireVotingParticipant`, T04) – the same order everywhere so QA can predict the code:
+
+1. `INVALID_ROOM_CODE` (path)
+2. `INVALID_SESSION` → `NOT_A_PARTICIPANT` (token)
+3. `ROOM_CLOSED` → `ROOM_EXPIRED` (EPIC 1 `assertRoomAvailable`)
+4. `CONTEXT_NOT_STARTED` (no non-cancelled round) → `ROUND_NOT_READY` (phase not allowed for this endpoint, see each endpoint)
+5. `NOT_ROUND_PARTICIPANT` (no `round_participants` row, or `excluded = true`)
+6. `DECK_INVALID` (deck integrity, FR-31)
+7. Endpoint-specific checks (§4.3.3 for the ballot)
+
+### 3.2 VE-01…VE-26 → contract
+
+| VE    | Condition                                                   | Contract / client state                                                                                                                                                |
+| ----- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VE-01 | Late joiner / excluded requests deck or vote                | `403 NOT_ROUND_PARTICIPANT` on every voting endpoint; `deck:ready` never sent to them (EPIC 2). FE stays in Lobby                                                      |
+| VE-02 | Room expires/closes or eligibility revoked mid-voting       | `410 ROOM_CLOSED` / `ROOM_EXPIRED` or `403 NOT_ROUND_PARTICIPANT`; events `room:closed` / `room:expired` / `voting:terminated` (§5.2). FE: terminal state, clear draft |
+| VE-03 | Deck missing / empty / > 20                                 | `409 DECK_INVALID`. FE: upstream deck error, no Swipe                                                                                                                  |
+| VE-04 | Missing optional `rating` / `priceLevel`                    | Field is `null`; FE shows "Not available"                                                                                                                              |
+| VE-05 | Double click / double swipe                                 | FE only (single-consume per card, FR-08). No API call                                                                                                                  |
+| VE-06 | Undo on first card / no eligible card / after submit        | FE only. After submit `myStatus = SUBMITTED` → Undo disabled                                                                                                           |
+| VE-07 | Refresh with matching local draft                           | FE only; draft key from §4.1 (`participantId`, `roundId`, `deckId`, `deckVersion`) – see §6                                                                            |
+| VE-08 | Draft absent / mismatched participant, round, deck, schema  | FE only; delete draft, start clean (§6)                                                                                                                                |
+| VE-09 | Browser blocks local storage                                | FE only; warning banner, nothing uploaded                                                                                                                              |
+| VE-10 | Super Like on Passed / unknown item                         | FE clears on toggle; server `422 INVALID_BALLOT` rule `INVALID_SUPER_LIKE`                                                                                             |
+| VE-11 | Ballot omits / duplicates / adds place IDs                  | `422 INVALID_BALLOT` rule `INCOMPLETE` / `DUPLICATE_PLACE` / `EXTRA_PLACE`; wrong deck → `409 DECK_MISMATCH`                                                           |
+| VE-12 | Equivalent ballot resubmitted                               | `200 ALREADY_ACCEPTED`, same `ballotId`, no new row                                                                                                                    |
+| VE-13 | No response within 10 s / temporary failure                 | FE: keep draft, show Check Status / Retry; Check Status = §4.4                                                                                                         |
+| VE-14 | Submitted participant tries to edit                         | `myStatus = SUBMITTED` → FE locked; any different ballot → `409 ALREADY_SUBMITTED_CONFLICT`                                                                            |
+| VE-15 | Host force-finish / group result                            | EPIC 4. Round leaves `DECK_READY` → `voting:terminated` `ROUND_ADVANCED` (§5.2)                                                                                        |
+| VE-16 | Two tabs                                                    | FE only (single editor per browser profile, FR-30). Server state authoritative: `vote:status-changed` + §4.4 lock all tabs                                             |
+| VE-17 | Different ballot after acceptance                           | `409 ALREADY_SUBMITTED_CONFLICT` with the accepted ballot in `details` (§4.3.2). FE shows locked, no Retry                                                             |
+| VE-18 | Status event / reconnect while another member submits       | `vote:status-changed` (full roster) + `GET /voting/status` on reconnect                                                                                                |
+| VE-19 | Confirm modal cancelled                                     | FE only – no request                                                                                                                                                   |
+| VE-20 | Last card evaluated                                         | FE only – go to Review                                                                                                                                                 |
+| VE-21 | Photo fails / > 3 s                                         | FE only – placeholder                                                                                                                                                  |
+| VE-22 | Eligibility lost after accepted vote / room end / new round | `voting:terminated`, `room:closed` / `room:expired`; FE clears draft and Undo                                                                                          |
+| VE-23 | No active deck / duplicates / > 20                          | `409 DECK_INVALID`                                                                                                                                                     |
+| VE-24 | Invalid Super Like or incomplete / extra / duplicate        | `422 INVALID_BALLOT` – never infer PASS, never partial accept                                                                                                          |
+| VE-25 | Host disconnects                                            | EPIC 1 Host transfer; `isHost` in the next roster reflects the new Host. No EPIC 3 timer                                                                               |
+| VE-26 | Ballot stored, response lost                                | `GET /voting/ballot/me` → `SUBMITTED` + ballot; or retry → `200 ALREADY_ACCEPTED`                                                                                      |
 
 ---
 
-## 3. Endpoints
+## 4. Endpoints
 
-### 3.1. GET `/rooms/:roomCode/voting` – Voting Entry
+| #   | Method & path                           | Allowed phases                 | Status                  |
+| --- | --------------------------------------- | ------------------------------ | ----------------------- |
+| 4.1 | `GET /rooms/:roomCode/voting`           | `DECK_READY`                   | ✅ (🚧 `roundId`, `me`) |
+| 4.2 | `GET /rooms/:roomCode/voting/status`    | `DECK_READY` (+ EPIC 4 phases) | ✅                      |
+| 4.3 | `POST /rooms/:roomCode/voting/ballot`   | `DECK_READY`                   | 🚧 T05                  |
+| 4.4 | `GET /rooms/:roomCode/voting/ballot/me` | `DECK_READY` (+ EPIC 4 phases) | 🚧 T05                  |
 
-Loads the locked Master Deck and places for active voting. Only eligible, non-excluded round participants may call this endpoint.
+"EPIC 4 phases" = the result phases the EPIC 4 contract adds after `DECK_READY`. Until then they are `DECK_READY` only; EPIC 4 extends `ALLOWED_VOTING_PHASES` for §4.2 and §4.4 so a submitted participant can still recover their status on the Waiting screen.
+
+### 4.1. GET `/rooms/:roomCode/voting` – Voting Entry (T04, FR-01…FR-05, FR-31, FR-32)
+
+Loads the locked Master Deck, the caller's status and the roster. Called on entering Swipe (after `deck:ready`), on refresh and on reconnect.
 
 - **Auth**: `Bearer <participantToken>`
-- **Pre-conditions**:
-  - Room is `ACTIVE`.
-  - Active round is in `DECK_READY` phase.
-  - Participant is included in `round_participants` and `excluded = false`.
+- **Pre-conditions**: room `ACTIVE`; active round `DECK_READY`; caller in `round_participants` with `excluded = false`; deck passes integrity check.
 
 #### Response `200 OK`
 
 ```json
 {
+  "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
   "deckId": "c4b8e219-5d31-4e78-9e12-321456789abc",
   "deckVersion": 1,
+  "me": {
+    "participantId": "9a4c3f21-2345-6789-abcd-ef0123456789"
+  },
   "places": [
     {
       "placeId": "seed-hcmut1-001",
@@ -83,6 +191,17 @@ Loads the locked Master Deck and places for active voting. Only eligible, non-ex
       "priceLevel": "BUDGET",
       "rating": 4.5,
       "distanceKm": 1.2
+    },
+    {
+      "placeId": "seed-hcmut1-002",
+      "rank": 2,
+      "name": "Cơm Tấm Ba Ghiền",
+      "photoUrl": "/places/placeholder-rice.jpg",
+      "menuPreview": "Cơm tấm sườn bì chả",
+      "address": "84 Đặng Văn Ngữ, P.10, Phú Nhuận",
+      "priceLevel": null,
+      "rating": null,
+      "distanceKm": 3.4
     }
   ],
   "myStatus": "PENDING",
@@ -105,81 +224,27 @@ Loads the locked Master Deck and places for active voting. Only eligible, non-ex
 
 Field specifications:
 
-- `places`: Sorted strictly by `rank` ASC (1 to $N$, $N \le 20$). Every eligible client receives the exact same place order.
-- `myStatus`: `'PENDING' | 'SUBMITTED'`.
-- `roster`: Sorted `HOST` first, then by `joinedAt` ASC.
+- `roundId`, `deckId`, `deckVersion`, `me.participantId`: identify the local draft scope (BR-13, FR-12, FR-13). FE sends `roundId` / `deckId` / `deckVersion` back in §4.3. 🚧 `roundId` and `me` are new in v0.2.0 (BE: add to `VotingEntryDto`).
+- `places`: sorted strictly by `rank` ASC (1…N, 1 ≤ N ≤ 20). Every eligible client receives exactly the same IDs, order and snapshot fields (NFR-05).
+- `myStatus`: `SUBMITTED` → FE shows Submitted / Locked, clears any local draft and never restores editing (AC-05.6, UC-05 A2).
+- `roster`: current-round, non-excluded participants only; Host first, then `joinedAt` ASC. Status only (BR-19).
+
+Errors: §3.1 steps 1–6.
 
 ---
 
-### 3.2. GET `/rooms/:roomCode/voting/status` – Voting Roster Status
+### 4.2. GET `/rooms/:roomCode/voting/status` – Voting Roster Status (T06, FR-27, FR-32, FR-33, VE-18)
 
-Returns the current voting status of all eligible participants in the round. Used by the Waiting Room / Roster widget to display who has submitted.
+Returns the authoritative roster status. Used by the Vote Status panel (WF-06) on Swipe, Review and Waiting, and to reconcile after reconnect or a missed event.
 
 - **Auth**: `Bearer <participantToken>`
-- **Pre-conditions**: Same as §3.1.
+- **Pre-conditions**: same as §4.1 (deck integrity not re-checked).
 
 #### Response `200 OK`
 
 ```json
-[
-  {
-    "participantId": "8f3b2e10-1234-4567-89ab-cdef01234567",
-    "displayName": "An",
-    "isHost": true,
-    "status": "SUBMITTED"
-  },
-  {
-    "participantId": "9a4c3f21-2345-6789-abcd-ef0123456789",
-    "displayName": "Bình",
-    "isHost": false,
-    "status": "PENDING"
-  }
-]
-```
-
----
-
-### 3.3. POST `/rooms/:roomCode/voting/ballot` – Ballot Submission (T05)
-
-Submits the complete, immutable ballot for the current round.
-
-- **Auth**: `Bearer <participantToken>`
-- **Request Body**:
-
-```json
 {
-  "deckId": "c4b8e219-5d31-4e78-9e12-321456789abc",
-  "deckVersion": 1,
-  "superLikePlaceId": "seed-hcmut1-001",
-  "choices": [
-    { "placeId": "seed-hcmut1-001", "decision": "LIKE" },
-    { "placeId": "seed-hcmut1-002", "decision": "PASS" }
-  ]
-}
-```
-
-Behavior & Idempotency:
-
-- All cards in the locked deck must have a decision (`LIKE` or `PASS`).
-- `superLikePlaceId`, if provided, must belong to the deck and have decision `LIKE` (BR-23).
-- Resubmitting the identical ballot (matching `normalizedHash`) succeeds idempotently (returns `200 OK` with existing ballot details).
-- Submitting a conflicting ballot after acceptance returns `409 ALREADY_SUBMITTED_CONFLICT`.
-- On successful commit, triggers `vote:status-changed` to all eligible participants.
-
----
-
-## 4. Socket.IO Real-time Events
-
-### 4.1. Server to Client: `vote:status-changed` (T06, FR-33)
-
-Broadcast immediately after an accepted ballot transaction commits.
-
-- **Target Channel**: Sent to `participant:<id>` room for each non-excluded participant of the current round.
-  > **Note**: Not broadcast to `room:<roomId>` to ensure late joiners and excluded observers cannot listen in on round status (BR-19).
-- **Payload**:
-
-```json
-{
+  "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
   "roster": [
     {
       "participantId": "8f3b2e10-1234-4567-89ab-cdef01234567",
@@ -198,4 +263,281 @@ Broadcast immediately after an accepted ballot transaction commits.
 }
 ```
 
-- Clients MUST discard any payload where `updatedAt` is older than the latest received timestamp to avoid out-of-order race conditions.
+🚧 v0.1.0 returned a bare array. v0.2.0 wraps it with `roundId` and `updatedAt` so it has the same shape as `vote:status-changed` (§5.1) and FE can apply one reducer to both (BE: update route + tests).
+
+---
+
+### 4.3. POST `/rooms/:roomCode/voting/ballot` – Submit Ballot (T05, UC-04, US-08, FR-21…FR-25, FR-28)
+
+Submits the complete, immutable ballot. FE calls it **only** from Confirm Submit in the mandatory dialog (BR-28, FR-22, D-13); opening the dialog or Cancel sends nothing.
+
+- **Auth**: `Bearer <participantToken>`
+- **Pre-conditions**: same as §4.1.
+
+#### 4.3.1 Request body
+
+```json
+{
+  "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
+  "deckId": "c4b8e219-5d31-4e78-9e12-321456789abc",
+  "deckVersion": 1,
+  "choices": [
+    { "placeId": "seed-hcmut1-001", "decision": "LIKE" },
+    { "placeId": "seed-hcmut1-002", "decision": "PASS" }
+  ],
+  "superLikePlaceId": "seed-hcmut1-001",
+  "submissionIdentity": "b6f0a6a2-6a0e-4f43-8a51-3f2f9c1d7e10"
+}
+```
+
+| Field                | Type                  | Required | Rule                                                                                                                               |
+| -------------------- | --------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `roundId`            | string (uuid)         | Yes      | Must be the active round (§5.2 `roomId / roundId`). Never a former round                                                           |
+| `deckId`             | string (uuid)         | Yes      | Must be the active locked deck                                                                                                     |
+| `deckVersion`        | integer ≥ 1           | Yes      | Must equal the locked deck version                                                                                                 |
+| `choices`            | array, 1…20 items     | Yes      | Exactly one `{placeId, decision}` per deck place; `decision ∈ {LIKE, PASS}`. Order is irrelevant                                   |
+| `superLikePlaceId`   | string \| null        | Yes      | `null` (no Super Like – valid) or one `placeId` whose decision is `LIKE` (BR-10, BR-23)                                            |
+| `submissionIdentity` | string (≤ 64) \| null | No       | Optional client correlation token (UUID per Confirm click). Logged/stored for tracing only – **never** used for equivalence (D-06) |
+
+`participantId` is **not** in the body: the server takes it from the Bearer token, so a client cannot vote for someone else (§5.2 `participantId`).
+
+An **all-Pass ballot with `superLikePlaceId: null` is valid** (BR-31, AC-08.4, D-04) and is accepted as is – the server never manufactures a Like or Super Like.
+
+#### 4.3.2 Responses
+
+**`201 Created`** – first accepted ballot for `(roundId, participantId)`:
+
+```json
+{
+  "outcome": "ACCEPTED",
+  "myStatus": "SUBMITTED",
+  "ballot": {
+    "ballotId": "0d9f6a51-7b3e-4f2a-9c84-6a1b2c3d4e5f",
+    "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
+    "deckId": "c4b8e219-5d31-4e78-9e12-321456789abc",
+    "deckVersion": 1,
+    "choices": [
+      { "placeId": "seed-hcmut1-001", "decision": "LIKE" },
+      { "placeId": "seed-hcmut1-002", "decision": "PASS" }
+    ],
+    "superLikePlaceId": "seed-hcmut1-001",
+    "acceptedAt": "2026-11-10T14:30:00.000Z"
+  }
+}
+```
+
+**`200 OK`** – an equivalent ballot was already accepted (retry, lost response, second tab, different `submissionIdentity` or choice order). Same body with `"outcome": "ALREADY_ACCEPTED"`; `ballotId` and `acceptedAt` are those of the original ballot; no new row, no new `vote:status-changed` (FR-25, AC-08.3, AC-08.8, VE-12, VE-26).
+
+**`409 ALREADY_SUBMITTED_CONFLICT`** – an accepted ballot exists and differs. The original is kept; the response carries it so FE can show the locked accepted state instead of a Retry (FR-40, AC-08.7, VE-17):
+
+```json
+{
+  "error": {
+    "code": "ALREADY_SUBMITTED_CONFLICT",
+    "message": "Your vote for this round was already submitted and cannot be changed.",
+    "details": [{ "field": "ballot", "rule": "ALREADY_ACCEPTED" }],
+    "acceptedBallot": {
+      "ballotId": "0d9f6a51-7b3e-4f2a-9c84-6a1b2c3d4e5f",
+      "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
+      "deckId": "c4b8e219-5d31-4e78-9e12-321456789abc",
+      "deckVersion": 1,
+      "choices": [
+        { "placeId": "seed-hcmut1-001", "decision": "LIKE" },
+        { "placeId": "seed-hcmut1-002", "decision": "PASS" }
+      ],
+      "superLikePlaceId": "seed-hcmut1-001",
+      "acceptedAt": "2026-11-10T14:30:00.000Z"
+    }
+  }
+}
+```
+
+`acceptedBallot` is the caller's own ballot – it is never returned to anyone else.
+
+#### 4.3.3 Validation order and `details[].rule`
+
+After the guard (§3.1 steps 1–6):
+
+1. **Shape** → `400 VALIDATION_ERROR` (`details[].rule`: `required`, `invalid_type`, `unsupported_value` for a `decision` other than `LIKE`/`PASS`, `unknown_field`, `too_many` for > 20 choices).
+2. **Deck identity** → `409 DECK_MISMATCH` when `roundId` / `deckId` / `deckVersion` ≠ active locked deck (`details[].field` = the mismatching field).
+3. **Existing accepted ballot** for `(roundId, participantId)` – checked before content rules so a locked participant always sees the locked outcome (FR-40):
+   - normalized hash equal → `200 ALREADY_ACCEPTED`
+   - otherwise (including an invalid payload) → `409 ALREADY_SUBMITTED_CONFLICT`
+4. **Content** → `422 INVALID_BALLOT`, one `details[]` entry per problem, `field` = `choices` or `superLikePlaceId`:
+
+   | `rule`               | When                                                         | Ref            |
+   | -------------------- | ------------------------------------------------------------ | -------------- |
+   | `INCOMPLETE`         | A deck place has no choice (never treated as PASS)           | BR-22, AC-08.2 |
+   | `DUPLICATE_PLACE`    | The same `placeId` appears more than once                    | BR-15, VE-11   |
+   | `EXTRA_PLACE`        | A `placeId` is not in the locked deck                        | BR-15, VE-11   |
+   | `INVALID_SUPER_LIKE` | `superLikePlaceId` not in the deck or its decision is `PASS` | BR-23, AC-08.9 |
+
+   Optional `details[].placeIds: string[]` lists the offending IDs (debugging / QA). Nothing is stored – no partial acceptance (VE-24).
+
+5. **Insert** Ballot + choices in one transaction → `201 ACCEPTED`. Race (P2002 on `@@unique([roundId, participantId])`): re-read and resolve as step 3.
+
+#### 4.3.4 Normalization & equivalence (BR-16, D-06, Spec §5.2)
+
+- Uniqueness key: `(roundId, participantId)`.
+- Canonical form: `deckId | deckVersion | (superLikePlaceId ?? "NONE") | choices sorted by placeId ASC as "placeId:decision" joined by ","` → SHA-256 = `normalizedHash` (`normalizeBallotHash`, ✅ `ballot.hash.ts`).
+- Ignored: array order, `submissionIdentity`, timestamps, token.
+- Equal hash ⇒ equivalent ⇒ `200 ALREADY_ACCEPTED`. Different hash ⇒ `409 ALREADY_SUBMITTED_CONFLICT`. An accepted ballot is never updated or replaced (BR-14).
+
+After a `201` commit only: emit `vote:status-changed` (§5.1).
+
+---
+
+### 4.4. GET `/rooms/:roomCode/voting/ballot/me` – My Submission Status (T05, FR-26, VE-13, VE-26, AC-09.3)
+
+Authoritative answer for **Check Status** after a timeout, before a resend (FR-26), on refresh and in other tabs (FR-39).
+
+- **Auth**: `Bearer <participantToken>`
+- **Pre-conditions**: same as §4.2.
+
+#### Response `200 OK`
+
+Not submitted:
+
+```json
+{ "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab", "myStatus": "PENDING", "ballot": null }
+```
+
+Submitted:
+
+```json
+{
+  "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
+  "myStatus": "SUBMITTED",
+  "ballot": {
+    "ballotId": "0d9f6a51-7b3e-4f2a-9c84-6a1b2c3d4e5f",
+    "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
+    "deckId": "c4b8e219-5d31-4e78-9e12-321456789abc",
+    "deckVersion": 1,
+    "choices": [
+      { "placeId": "seed-hcmut1-001", "decision": "LIKE" },
+      { "placeId": "seed-hcmut1-002", "decision": "PASS" }
+    ],
+    "superLikePlaceId": "seed-hcmut1-001",
+    "acceptedAt": "2026-11-10T14:30:00.000Z"
+  }
+}
+```
+
+FE rule: `SUBMITTED` → lock, clear draft, show Submitted / Waiting. `PENDING` → keep draft and allow Retry (the retry is safe: §4.3.2 `200` if it was accepted meanwhile).
+
+---
+
+## 5. Socket.IO Real-time Events
+
+Handshake and rooms unchanged (EPIC 1 §7, EPIC 2 §8: every socket is in `room:<roomId>` and `participant:<participantId>`). EPIC 3 adds no client → server event – swipes never go over the socket (FR-14).
+
+### 5.1. Server → Client: `vote:status-changed` ✅ (T06, FR-27, FR-33, NFR-09)
+
+Sent immediately **after** an accepted ballot transaction commits (`201` only – not for `200 ALREADY_ACCEPTED` or rejections).
+
+- **Target**: `participant:<id>` of each non-excluded participant of the current round.
+  > Not sent to `room:<roomId>`, so late joiners and excluded members never receive round status (BR-02, BR-19).
+- **Payload**:
+
+```json
+{
+  "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
+  "roster": [
+    {
+      "participantId": "8f3b2e10-1234-4567-89ab-cdef01234567",
+      "displayName": "An",
+      "isHost": true,
+      "status": "SUBMITTED"
+    },
+    {
+      "participantId": "9a4c3f21-2345-6789-abcd-ef0123456789",
+      "displayName": "Bình",
+      "isHost": false,
+      "status": "PENDING"
+    }
+  ],
+  "updatedAt": "2026-11-10T14:30:00.000Z"
+}
+```
+
+- 🚧 `roundId` is new in v0.2.0 (BE: add to `VoteStatusChangedPayload`).
+- FE MUST ignore a payload whose `roundId` ≠ its current round, or whose `updatedAt` is older than the latest one applied (out-of-order events).
+- If the caller's own entry becomes `SUBMITTED` (accepted from another tab), FE locks and clears the draft (FR-39, AC-05.8).
+- Missed events are recovered with §4.2 on reconnect.
+
+### 5.2. Server → Client: `voting:terminated` 🚧 (T07, BR-18, FR-34, AC-01.4, VE-02, VE-22)
+
+Tells a participant that they can no longer vote in this round, for reasons that are not room close/expiry.
+
+- **Target**: `participant:<id>` of each affected participant.
+- **Payload**:
+
+```json
+{
+  "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
+  "reason": "ELIGIBILITY_LOST"
+}
+```
+
+| `reason`           | When                                                                              | FE behaviour                                                                             |
+| ------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `ELIGIBILITY_LOST` | The participant left / timed out (EPIC 1) or was otherwise removed from the round | Stop editing, clear draft, non-editable "no longer in this round" view                   |
+| `ROUND_CANCELLED`  | The round was cancelled                                                           | Clear draft, go to Lobby                                                                 |
+| `ROUND_ADVANCED`   | The round left `DECK_READY` for an EPIC 4 phase (e.g. Host Force Finish, VE-15)   | Clear draft; unsent ballot is not submitted; follow EPIC 4 state (accepted ballots stay) |
+
+Accepted ballots are never deleted by this event (BR-18).
+
+### 5.3. Reused events
+
+| Event                                     | Source | EPIC 3 behaviour                                                                            |
+| ----------------------------------------- | ------ | ------------------------------------------------------------------------------------------- |
+| `deck:ready`                              | EPIC 2 | Included participants auto-enter Swipe and call §4.1 – no Host action (FR-01)               |
+| `room:closed` / `room:expired`            | EPIC 1 | Terminal screen; clear local draft; any voting call now returns `410` (BR-18, BR-24, VE-02) |
+| `context:status-changed` (`HOST_CHANGED`) | EPIC 2 | Re-fetch §4.2 so `isHost` is current; voting continues (VE-25, AC-09.6)                     |
+
+---
+
+## 6. Local draft (FE only – documented for QA, T10)
+
+Not an API. Stored in `localStorage` under `swipeat:vote-draft:<participantId>:<roundId>`; never sent to the server (FR-14, NFR-10).
+
+```ts
+interface LocalVoteDraft {
+  schemaVersion: 1;
+  participantId: string;
+  roomCode: string;
+  roundId: string;
+  deckId: string;
+  deckVersion: number;
+  choices: Record<string, BallotDecision>; // placeId → decision
+  cursor: number; // index of the current card, 0..N
+  lastAction: { placeId: string; undoable: boolean } | null; // single-step Undo (BR-27, FR-36)
+  phase: 'SWIPE' | 'REVIEW';
+  superLikePlaceId: string | null;
+  updatedAt: string;
+}
+```
+
+- Restore only when `participantId`, `roundId`, `deckId`, `deckVersion` and `schemaVersion` all match §4.1; otherwise delete (BR-25, FR-13, VE-08).
+- Delete on: `myStatus = SUBMITTED` (§4.1, §4.3, §4.4, §5.1), `voting:terminated`, `room:closed` / `room:expired`, `403` / `410` on a voting call (BR-24, FR-35).
+- Keep on: timeout, network error, `5xx` (BR-17).
+
+---
+
+## 7. Decisions
+
+| ID   | Decision                                                                          | Why                                                                                                     |
+| ---- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| TD-1 | `participantId` comes from the token, not the body                                | Prevents voting on behalf of others; §5.2 "authoritatively matched"                                     |
+| TD-2 | Existing-ballot check runs before content validation (§4.3.3 step 3)              | FR-40: a locked participant sees the locked outcome, not a field error                                  |
+| TD-3 | `vote:status-changed` carries the full roster, targeted per participant           | One reducer for REST + socket; no leak to late joiners                                                  |
+| TD-4 | `ROUND_NOT_READY` is checked before `NOT_ROUND_PARTICIPANT` (current guard order) | Matches implemented `authenticateVotingParticipant`; reveals only the round phase, never deck or status |
+
+---
+
+## 8. Changelog
+
+| Version | Date        | Changes                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v0.2.0  | 11 Nov 2026 | Aligned with Spec v1.2: shared DTOs; `roundId` + `me` in §4.1; §4.2 wrapped with `roundId`/`updatedAt`; full §4.3 (request table, `201 ACCEPTED` / `200 ALREADY_ACCEPTED`, conflict body, validation order, `INVALID_BALLOT` rules, normalization); new §4.4 `GET /voting/ballot/me`; `DECK_MISMATCH`, `INVALID_BALLOT`; `roundId` in `vote:status-changed`; new `voting:terminated`; reused events; VE-01…VE-26 map; local draft shape; fixed Spec refs |
+| v0.1.0  | 10 Nov 2026 | Initial: voting entry, roster status, ballot request, `vote:status-changed`                                                                                                                                                                                                                                                                                                                                                                              |
