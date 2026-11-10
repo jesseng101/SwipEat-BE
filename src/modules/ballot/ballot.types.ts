@@ -22,4 +22,3 @@ export interface CreateBallotInput {
   acceptedAt?: Date;
   choices: CreateBallotChoiceInput[];
 }
-

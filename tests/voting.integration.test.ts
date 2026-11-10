@@ -38,11 +38,11 @@ describe('E3-T04: Voting entry API & deck integrity check', () => {
     expect(firstPlace.placeId).toBeDefined();
     expect(firstPlace.name).toBeDefined();
     expect(firstPlace.photoUrl).toBeDefined();
-    expect(firstPlace.image).toBe(firstPlace.photoUrl);
+    expect(firstPlace.image).toBeUndefined(); // redundant alias removed
     expect(firstPlace.menuPreview).toBeDefined();
     expect(firstPlace.address).toBeDefined();
     expect(firstPlace.distanceKm).toBeDefined();
-    expect(firstPlace.estimatedDistance).toBe(firstPlace.distanceKm);
+    expect(firstPlace.estimatedDistance).toBeUndefined(); // redundant alias removed
   });
 
   it('DoD: two eligible clients receive identical placeId order and snapshot fields', async () => {
@@ -257,5 +257,6 @@ describe('E3-T06: Vote Status service & real-time status', () => {
     expect(duration).toBeLessThan(2000); // < 2 s DoD requirement
     expect(payload.roster).toBeDefined();
     expect(payload.roster).toHaveLength(2);
+    expect(payload.updatedAt).toBeDefined();
   });
 });

@@ -7,6 +7,7 @@ import { prisma } from '../../lib/prisma.js';
 import {
   assertDeckIntegrity,
   authenticateVotingParticipant,
+  loadVotingEntry,
   loadVotingRoster,
 } from './voting.service.js';
 
@@ -244,6 +245,7 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
         roundId: MOCK_ROUND.id,
         effectiveRadiusKm: 5,
         size: placeCount,
+        version: 1,
         generatedAt: new Date(),
         places,
       };
@@ -273,6 +275,16 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
     it('throws DECK_INVALID when deck contains duplicate place IDs', () => {
       const dupDeck = makeDeck(5, true);
       expect(() => assertDeckIntegrity(dupDeck, MOCK_ROUND)).toThrowError(
+        expect.objectContaining({ code: 'DECK_INVALID' }),
+      );
+    });
+
+    it('throws DECK_INVALID when deck.size does not match places.length', () => {
+      const mismatchedDeck = {
+        ...makeDeck(5),
+        size: 10,
+      };
+      expect(() => assertDeckIntegrity(mismatchedDeck, MOCK_ROUND)).toThrowError(
         expect.objectContaining({ code: 'DECK_INVALID' }),
       );
     });
@@ -339,6 +351,69 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
         expect(entry).not.toHaveProperty('superLike');
         expect(entry).not.toHaveProperty('totals');
       }
+    });
+
+    it('loadVotingEntry returns places and roster without duplicate aliases or leaked fields', async () => {
+      const places: DeckPlace[] = [
+        {
+          id: 'dp-1',
+          deckId: 'deck-uuid-1',
+          rank: 1,
+          totalScore: 99,
+          placeId: 'place-1',
+          name: 'Phở Hòa',
+          photoUrl: '/pho.jpg',
+          address: '260C Pasteur, Q3',
+          latitude: 10.78,
+          longitude: 106.69,
+          cuisineTags: ['VIETNAMESE'],
+          priceLevel: 'BUDGET',
+          rating: 4.6,
+          menuPreview: 'Phở tái, nạm, gầu',
+          menuUrl: null,
+          dietarySupportTags: [],
+          allergenAccommodationTags: [],
+          distanceKm: 1.2,
+          metadataSource: 'TEAM_SEED',
+        },
+      ];
+
+      vi.mocked(prisma.masterDeck.findUnique).mockResolvedValue({
+        id: 'deck-uuid-1',
+        roundId: MOCK_ROUND.id,
+        effectiveRadiusKm: 5,
+        size: 1,
+        version: 2,
+        generatedAt: new Date(),
+        places,
+      } as never);
+
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue([
+        {
+          participantId: 'p1',
+          participant: {
+            id: 'p1',
+            nickname: 'HostUser',
+            role: 'HOST',
+            joinedAt: new Date(),
+          },
+        },
+      ] as never);
+      vi.mocked(prisma.ballot.findMany).mockResolvedValue([]);
+
+      const entry = await loadVotingEntry(MOCK_ROUND, 'p1');
+
+      expect(entry.deckId).toBe('deck-uuid-1');
+      expect(entry.deckVersion).toBe(2);
+      expect(entry.myStatus).toBe('PENDING');
+      expect(entry).not.toHaveProperty('status'); // redundant alias removed
+
+      expect(entry.places).toHaveLength(1);
+      const place = entry.places[0]!;
+      expect(place.photoUrl).toBe('/pho.jpg');
+      expect(place.distanceKm).toBe(1.2);
+      expect(place).not.toHaveProperty('image'); // redundant alias removed
+      expect(place).not.toHaveProperty('estimatedDistance'); // redundant alias removed
     });
   });
 });

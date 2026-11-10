@@ -35,7 +35,8 @@ export type ErrorCode =
   | 'GENERATION_FAILED'
   | 'NOT_ROUND_PARTICIPANT'
   | 'DECK_INVALID'
-  | 'ROUND_NOT_READY';
+  | 'ROUND_NOT_READY'
+  | 'ALREADY_SUBMITTED_CONFLICT';
 
 export interface ErrorDetail {
   field: string;
@@ -139,3 +140,6 @@ export const deckInvalid = (message = 'The locked deck is invalid.') =>
   new AppError('DECK_INVALID', 409, message);
 export const roundNotReady = (message = 'The round is not in DECK_READY phase.') =>
   new AppError('ROUND_NOT_READY', 409, message);
+export const alreadySubmittedConflict = (
+  message = 'A different ballot has already been submitted and accepted for this round.',
+) => new AppError('ALREADY_SUBMITTED_CONFLICT', 409, message);

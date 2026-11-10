@@ -1,4 +1,4 @@
-import type { DeckPlace, MasterDeck, PriceLevel, Round } from '@prisma/client';
+import type { DeckPlace, MasterDeck, PriceLevel, Round, RoundPhase } from '@prisma/client';
 
 import {
   contextNotStarted,
@@ -19,6 +19,13 @@ import type {
   VotingEntryDto,
   VotingPlaceSnapshotDto,
 } from './voting.types.js';
+
+/**
+ * Phase gating for voting endpoints:
+ * Active voting requires DECK_READY. Future Epic 4 phases can expand this set
+ * (e.g. to allow GET /voting/status on waiting/tallying screen).
+ */
+export const ALLOWED_VOTING_PHASES: RoundPhase[] = ['DECK_READY'];
 
 /**
  * Validates eligibility for voting endpoints (T04, BR-02, VE-01):
@@ -66,7 +73,7 @@ export async function authenticateVotingParticipant(
     throw contextNotStarted();
   }
 
-  if (round.phase !== 'DECK_READY') {
+  if (!ALLOWED_VOTING_PHASES.includes(round.phase as RoundPhase)) {
     throw roundNotReady();
   }
 
@@ -115,12 +122,16 @@ export function assertDeckIntegrity(
     throw deckInvalid('Master deck exceeds 20 places.');
   }
 
+  if (deck.size !== deck.places.length) {
+    throw deckInvalid('Master deck place count mismatch.');
+  }
+
   const placeIds = deck.places.map((p) => p.placeId);
   if (new Set(placeIds).size !== placeIds.length) {
     throw deckInvalid('Master deck contains duplicate place IDs.');
   }
 
-  if (deck.roundId !== round.id || round.phase !== 'DECK_READY') {
+  if (round.phase !== 'DECK_READY') {
     throw deckInvalid('Master deck is not the active locked deck.');
   }
 }
@@ -186,13 +197,11 @@ export async function loadVotingEntry(
     rank: p.rank,
     name: p.name,
     photoUrl: p.photoUrl,
-    image: p.photoUrl,
     menuPreview: p.menuPreview,
     address: p.address,
     priceLevel: (p.priceLevel ?? null) as PriceLevel | null,
     rating: p.rating,
     distanceKm: p.distanceKm,
-    estimatedDistance: p.distanceKm,
   }));
 
   const roster = await loadVotingRoster(round.id);
@@ -201,10 +210,9 @@ export async function loadVotingEntry(
 
   return {
     deckId: deck.id,
-    deckVersion: 1,
+    deckVersion: deck.version ?? 1,
     places,
     myStatus,
-    status: myStatus,
     roster,
   };
 }
