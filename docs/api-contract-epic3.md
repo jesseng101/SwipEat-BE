@@ -2,7 +2,7 @@
 
 |              |                                                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.2.0 – 11 Nov 2026                                                                                                                                          |
+| **Version**  | v0.2.1 – 11 Nov 2026                                                                                                                                          |
 | **Scope**    | EPIC 3 – Locked Deck Delivery, Voting Entry, Ballot Submission & Status Recovery, Roster Vote Status, Real-time Status / Terminal Events                      |
 | **Based on** | Epic 3 Requirement Specification **v1.2** (Final – BA Approved, 03 Nov 2026; file `SwipEat_Epic_3_Requirement_Specification_v2.docx`)                         |
 | **Extends**  | [`api-contract-epic2.md`](api-contract-epic2.md) and [`api-contract.md`](api-contract.md) – conventions, Bearer auth, room availability, error response shape |
@@ -278,7 +278,7 @@ Both `GET /voting/status` and `vote:status-changed` (§5.1) return `{ roundId, r
   1. _Equal timestamps_: Multiple submissions committing within the same millisecond timestamp tick share identical `updatedAt`.
   2. _Reverse commit ordering_: If transaction A (earlier `acceptedAt`) commits after transaction B (later `acceptedAt`), `max(acceptedAt)` does not increase upon A's commit, even though the roster transitioned.
   3. _Departures & exclusions_: Mid-round participant departure/exclusion without a new ballot does not change `max(acceptedAt)`.
-- **Safe client-side reconciliation protocol (`reconcileVoteStatus`)**:
+- **Safe client-side reconciliation protocol (implemented in the FE, not in the BE)**:
   Clients MUST NOT blindly use a naive `>=` timestamp comparison to overwrite local state, as a delayed stale payload with an equal timestamp would overwrite a newer roster. Instead, FE applies the following protocol:
   1. If `incoming.roundId !== current.roundId`, discard.
   2. If `current == null`, accept `incoming`.

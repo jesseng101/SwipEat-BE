@@ -163,8 +163,8 @@ export function assertDeckIntegrity(
  *   2) Reverse commit/response ordering: a transaction with an earlier acceptedAt committing after a transaction
  *      with a later acceptedAt will NOT increase max(acceptedAt), even though the roster state changed.
  *   3) Departures & exclusions: participant removal mid-round without new ballots does not advance max(acceptedAt).
- * - Safe client-side reconciliation: clients MUST use reconcileVoteStatus (or equivalent absorbing logic)
- *   where SUBMITTED is terminal/absorbing, preventing delayed stale payloads from reverting submitted ballots.
+ * - Client-side reconciliation (contract §4.2): clients keep SUBMITTED as terminal/absorbing, so a delayed stale
+ *   payload can never revert a submitted ballot.
  */
 export async function loadVotingRosterSnapshot(roundId: string): Promise<VotingStatusDto> {
   return await prisma.$transaction(
@@ -225,54 +225,6 @@ export async function loadVotingRosterSnapshot(roundId: string): Promise<VotingS
 }
 
 /**
- * Safe client-side status reconciliation protocol for voting roster payloads (T06).
- * Solves equal timestamp races, out-of-order event arrivals, and reverse commit ordering:
- * 1. Rejects payload if roundId differs from current round.
- * 2. If current is null, returns incoming.
- * 3. If incoming.updatedAt < current.updatedAt: discards incoming as stale.
- * 4. Monotonic absorbing SUBMITTED state: once a participant is observed as SUBMITTED in this round,
- *    they remain SUBMITTED. A delayed or equal-timestamp payload with PENDING cannot revert an accepted vote.
- * 5. Returns merged roster with the latest valid updatedAt.
- */
-export function reconcileVoteStatus(
-  current: VotingStatusDto | null,
-  incoming: VotingStatusDto,
-): VotingStatusDto {
-  if (!current) {
-    return incoming;
-  }
-  if (incoming.roundId !== current.roundId) {
-    return current;
-  }
-
-  const inTime = new Date(incoming.updatedAt).getTime();
-  const curTime = new Date(current.updatedAt).getTime();
-
-  if (inTime < curTime) {
-    // Stale payload: discard
-    return current;
-  }
-
-  // Map known statuses: SUBMITTED is terminal/absorbing in a round
-  const currentStatusMap = new Map(current.roster.map((p) => [p.participantId, p.status]));
-
-  // Merge roster: preserve SUBMITTED if participant was already known submitted
-  const mergedRoster = incoming.roster.map((p) => {
-    const prevStatus = currentStatusMap.get(p.participantId);
-    if (prevStatus === 'SUBMITTED' && p.status === 'PENDING') {
-      return { ...p, status: 'SUBMITTED' as const };
-    }
-    return p;
-  });
-
-  return {
-    roundId: incoming.roundId,
-    roster: mergedRoster,
-    updatedAt: incoming.updatedAt,
-  };
-}
-
-/**
  * Loads the current voting roster for a round (T06):
  * Returns [{ participantId, displayName, isHost, status: 'PENDING' | 'SUBMITTED' }]
  * Pending = no accepted ballot stored on server.
@@ -326,7 +278,7 @@ export async function loadVotingEntry(
   return {
     roundId: round.id,
     deckId: deck.id,
-    deckVersion: deck.version ?? 1,
+    deckVersion: deck.version,
     me: {
       participantId,
     },
