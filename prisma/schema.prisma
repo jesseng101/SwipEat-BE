@@ -82,6 +82,7 @@ model Participant {
   disconnectedAt     DateTime?          @map("disconnected_at") @db.Timestamptz(3)
   roundParticipants  RoundParticipant[]
   criteriaRecords    CriteriaRecord[]
+  ballots            Ballot[]
 
   /// Enforces nickname uniqueness at the DB layer, also under concurrent joins (NFR-04)
   @@unique([roomId, normalizedNickname])
@@ -123,6 +124,7 @@ model Round {
   participants           RoundParticipant[]
   criteriaRecords        CriteriaRecord[]
   masterDeck             MasterDeck?
+  ballots                Ballot[]
 
   @@unique([roomId, roundNo])
   @@index([roomId, phase])
@@ -177,8 +179,10 @@ model MasterDeck {
   round             Round       @relation(fields: [roundId], references: [id], onDelete: Cascade)
   effectiveRadiusKm Int         @map("effective_radius_km")
   size              Int
+  version           Int         @default(1)
   generatedAt       DateTime    @default(now()) @map("generated_at") @db.Timestamptz(3)
   places            DeckPlace[]
+  ballots           Ballot[]
 
   @@map("master_decks")
 }
@@ -204,9 +208,12 @@ model DeckPlace {
   dietarySupportTags        String[]    @map("dietary_support_tags")
   allergenAccommodationTags String[]    @map("allergen_accommodation_tags")
   distanceKm                Float       @map("distance_km")
-  metadataSource            String      @map("metadata_source") @db.VarChar(32)
+  metadataSource            String         @map("metadata_source") @db.VarChar(32)
+  ballotChoices             BallotChoice[]
+  superLikeBallots          Ballot[]       @relation("BallotSuperLikeDeckPlace")
 
   @@unique([deckId, rank])
+  @@unique([deckId, placeId])
   @@map("deck_places")
 }
 
@@ -253,4 +260,52 @@ model Place {
   /// Bounding-box pre-filter used by the PlaceProvider before the exact Haversine check
   @@index([latitude, longitude])
   @@map("places")
+}
+
+// ─── EPIC 3: Review & Swipe (Voting & Ballot Persistence) ───────────────────
+
+enum BallotDecision {
+  LIKE
+  PASS
+
+  @@map("ballot_decision")
+}
+
+/// Exactly one immutable accepted ballot per participant per round (BR-14, BR-15, BR-16, NFR-03).
+/// No table/column for drafts, swipe events or interim Super Like (FR-14 - server never stores them).
+model Ballot {
+  id                 String         @id @default(uuid()) @map("ballot_id") @db.Uuid
+  roundId            String         @map("round_id") @db.Uuid
+  round              Round          @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  /// NULL once the participant left the room: after the ballot is accepted, it stays immutable
+  /// in the tally snapshot (similar to CriteriaRecord BR-37).
+  participantId      String?        @map("participant_id") @db.Uuid
+  participant        Participant?   @relation(fields: [participantId], references: [id], onDelete: SetNull)
+  deckId             String         @map("deck_id") @db.Uuid
+  deck               MasterDeck     @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  deckVersion        Int            @default(1) @map("deck_version")
+  superLikePlaceId   String?        @map("super_like_place_id") @db.VarChar(64)
+  superLikeDeckPlace DeckPlace?     @relation("BallotSuperLikeDeckPlace", fields: [deckId, superLikePlaceId], references: [deckId, placeId], onDelete: Restrict)
+  normalizedHash     String         @map("normalized_hash") @db.VarChar(64)
+  submissionIdentity String?        @map("submission_identity") @db.VarChar(255)
+  acceptedAt         DateTime       @default(now()) @map("accepted_at") @db.Timestamptz(3)
+  choices            BallotChoice[]
+
+  @@unique([roundId, participantId])
+  @@index([deckId])
+  @@map("ballots")
+}
+
+model BallotChoice {
+  id        String         @id @default(uuid()) @map("ballot_choice_id") @db.Uuid
+  ballotId  String         @map("ballot_id") @db.Uuid
+  ballot    Ballot         @relation(fields: [ballotId], references: [id], onDelete: Cascade)
+  deckId    String         @map("deck_id") @db.Uuid
+  placeId   String         @map("place_id") @db.VarChar(64)
+  decision  BallotDecision
+  deckPlace DeckPlace      @relation(fields: [deckId, placeId], references: [deckId, placeId], onDelete: Restrict)
+
+  @@unique([ballotId, placeId])
+  @@index([deckId, placeId])
+  @@map("ballot_choices")
 }

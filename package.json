@@ -23,7 +23,8 @@
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "db:seed:fixtures": "tsx prisma/seed-fixtures.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
