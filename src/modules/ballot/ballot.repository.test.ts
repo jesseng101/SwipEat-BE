@@ -74,12 +74,13 @@ describe('ballot repository helpers (E3-T02)', () => {
     });
   });
 
-  it('createAcceptedBallot creates ballot with nested choices and default deckVersion', async () => {
+  it('createAcceptedBallot creates ballot with nested choices, required deckVersion, and normalized superLikePlaceId', async () => {
     const input: CreateBallotInput = {
       roundId: 'round-1',
       participantId: 'part-1',
       deckId: 'deck-1',
-      superLikePlaceId: 'place-1',
+      deckVersion: 2,
+      superLikePlaceId: '  place-1  ', // should be normalized (trimmed)
       normalizedHash: 'sha256-normalized-key',
       choices: [
         { placeId: 'place-1', decision: 'LIKE' },
@@ -89,8 +90,12 @@ describe('ballot repository helpers (E3-T02)', () => {
 
     const expectedCreated = {
       id: 'ballot-new',
-      ...input,
-      deckVersion: 1,
+      roundId: input.roundId,
+      participantId: input.participantId,
+      deckId: input.deckId,
+      deckVersion: 2,
+      superLikePlaceId: 'place-1',
+      normalizedHash: input.normalizedHash,
       submissionIdentity: null,
       acceptedAt: new Date(),
       choices: [
@@ -112,7 +117,7 @@ describe('ballot repository helpers (E3-T02)', () => {
         roundId: 'round-1',
         participantId: 'part-1',
         deckId: 'deck-1',
-        deckVersion: 1,
+        deckVersion: 2,
         superLikePlaceId: 'place-1',
         normalizedHash: 'sha256-normalized-key',
         submissionIdentity: null,

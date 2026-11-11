@@ -24,7 +24,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
         roundId: round.id,
         participantId: host.id,
         deckId: deck.id,
-        deckVersion: 1,
+        deckVersion: deck.version,
         superLikePlaceId: deck.places[0]!.placeId,
         normalizedHash: 'hash-first-submission-001',
         submissionIdentity: 'client-fingerprint-1',
@@ -39,24 +39,13 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
       expect(firstBallot.participantId).toBe(host.id);
       expect(firstBallot.choices).toHaveLength(2);
 
-      // Second ballot insertion for the same (roundId, participantId) MUST fail
-      await expect(
-        createAcceptedBallot({
-          roundId: round.id,
-          participantId: host.id,
-          deckId: deck.id,
-          deckVersion: 1,
-          normalizedHash: 'hash-second-submission-002',
-          choices: [{ placeId: deck.places[0]!.placeId, decision: 'PASS' }],
-        }),
-      ).rejects.toThrowError(Prisma.PrismaClientKnownRequestError);
-
+      // Second ballot insertion for the same (roundId, participantId) MUST fail with P2002
       try {
         await createAcceptedBallot({
           roundId: round.id,
           participantId: host.id,
           deckId: deck.id,
-          deckVersion: 1,
+          deckVersion: deck.version,
           normalizedHash: 'hash-second-submission-002',
           choices: [{ placeId: deck.places[0]!.placeId, decision: 'PASS' }],
         });
@@ -73,34 +62,18 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
       const { round, guests, deck } = fixture;
       const guest = guests[0]!;
 
-      await expect(
-        prisma.ballot.create({
-          data: {
-            roundId: round.id,
-            participantId: guest.id,
-            deckId: deck.id,
-            normalizedHash: 'hash-dup-choice-test',
-            choices: {
-              create: [
-                { deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'LIKE' },
-                { deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'PASS' }, // Duplicate placeId in same ballot
-              ],
-            },
-          },
-        }),
-      ).rejects.toThrowError(Prisma.PrismaClientKnownRequestError);
-
       try {
         await prisma.ballot.create({
           data: {
             roundId: round.id,
             participantId: guest.id,
             deckId: deck.id,
+            deckVersion: deck.version,
             normalizedHash: 'hash-dup-choice-test',
             choices: {
               create: [
                 { deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'LIKE' },
-                { deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'PASS' },
+                { deckId: deck.id, placeId: deck.places[0]!.placeId, decision: 'PASS' }, // Duplicate placeId in same ballot
               ],
             },
           },
@@ -125,6 +98,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
             roundId: round.id,
             participantId: guest.id,
             deckId: deck.id,
+            deckVersion: deck.version,
             normalizedHash: 'hash-invalid-choice-place',
             choices: {
               create: [{ deckId: deck.id, placeId: 'non-existent-place-id', decision: 'LIKE' }],
@@ -146,6 +120,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
             roundId: round.id,
             participantId: guest.id,
             deckId: deck.id,
+            deckVersion: deck.version,
             superLikePlaceId: 'non-existent-superlike-place-id',
             normalizedHash: 'hash-invalid-superlike-place',
             choices: {
@@ -157,8 +132,69 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
     });
   });
 
-  describe('Referential action and Cascade delete behaviour', () => {
-    it('deleting a room cascade-deletes its round, deck, ballot and ballot choices', async () => {
+  describe('Referential actions, Invariant protection (RESTRICT), and Lifecycle', () => {
+    it('restricts deleting a deck_places row referenced by an accepted ballot choice (RESTRICT FK)', async () => {
+      const fixture = await createTrackedLockedDeck({ cardCount: 12 });
+      const { round, host, deck } = fixture;
+      const targetDeckPlace = deck.places[0]!;
+
+      await createAcceptedBallot({
+        roundId: round.id,
+        participantId: host.id,
+        deckId: deck.id,
+        deckVersion: deck.version,
+        normalizedHash: 'restrict-choice-test-hash',
+        choices: [{ placeId: targetDeckPlace.placeId, decision: 'LIKE' }],
+      });
+
+      // Attempting to delete the DeckPlace directly must fail under RESTRICT so accepted choices cannot disappear
+      await expect(
+        prisma.deckPlace.delete({
+          where: { id: targetDeckPlace.id },
+        }),
+      ).rejects.toThrowError(Prisma.PrismaClientKnownRequestError);
+
+      try {
+        await prisma.deckPlace.delete({ where: { id: targetDeckPlace.id } });
+        expect.unreachable('Should have failed with foreign key RESTRICT');
+      } catch (err) {
+        expect(err).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+        const prismaErr = err as Prisma.PrismaClientKnownRequestError;
+        expect(prismaErr.code).toBe('P2003');
+      }
+    });
+
+    it('restricts deleting a deck_places row referenced by ballot super_like_place_id (RESTRICT FK)', async () => {
+      const fixture = await createTrackedLockedDeck({ cardCount: 12 });
+      const { round, host, deck } = fixture;
+      const superLikePlace = deck.places[0]!;
+      const otherPlace = deck.places[1]!;
+
+      await createAcceptedBallot({
+        roundId: round.id,
+        participantId: host.id,
+        deckId: deck.id,
+        deckVersion: deck.version,
+        superLikePlaceId: superLikePlace.placeId,
+        normalizedHash: 'restrict-superlike-test-hash',
+        choices: [
+          { placeId: superLikePlace.placeId, decision: 'LIKE' },
+          { placeId: otherPlace.placeId, decision: 'PASS' },
+        ],
+      });
+
+      // Attempting to delete the Super Like DeckPlace directly must fail under RESTRICT
+      try {
+        await prisma.deckPlace.delete({ where: { id: superLikePlace.id } });
+        expect.unreachable('Should have failed with foreign key RESTRICT');
+      } catch (err) {
+        expect(err).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+        const prismaErr = err as Prisma.PrismaClientKnownRequestError;
+        expect(prismaErr.code).toBe('P2003');
+      }
+    });
+
+    it('deleting a room cascade-deletes its round, deck, ballot and ballot choices cleanly', async () => {
       const fixture = await createTrackedLockedDeck({ cardCount: 12 });
       const { room, round, host, deck } = fixture;
 
@@ -166,6 +202,8 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
         roundId: round.id,
         participantId: host.id,
         deckId: deck.id,
+        deckVersion: deck.version,
+        superLikePlaceId: deck.places[0]!.placeId,
         normalizedHash: 'cascade-room-test-hash',
         choices: [
           { placeId: deck.places[0]!.placeId, decision: 'LIKE' },
@@ -177,7 +215,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
       expect(await prisma.ballot.findUnique({ where: { id: ballot.id } })).not.toBeNull();
       expect(await prisma.ballotChoice.count({ where: { ballotId: ballot.id } })).toBe(2);
 
-      // Delete the room
+      // Delete the room: whole-deck / round lifecycle cascade
       await prisma.room.delete({ where: { id: room.id } });
 
       // Ballot and choices must be gone (CASCADE)
@@ -194,6 +232,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
         roundId: round.id,
         participantId: host.id,
         deckId: deck.id,
+        deckVersion: deck.version,
         normalizedHash: 'setnull-part-test-hash',
         choices: [{ placeId: deck.places[0]!.placeId, decision: 'LIKE' }],
       });
@@ -206,6 +245,32 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
       expect(updatedBallot).not.toBeNull();
       expect(updatedBallot?.participantId).toBeNull();
       expect(await prisma.ballotChoice.count({ where: { ballotId: ballot.id } })).toBe(1);
+    });
+  });
+
+  describe('Super Like place invariant and service validation notes (BR-23, AC-08.2/08.9)', () => {
+    it('documents that DB FK validates deck membership; T05 submission service enforces Super Like is a LIKE choice', async () => {
+      const fixture = await createTrackedLockedDeck({ cardCount: 12 });
+      const { round, host, deck } = fixture;
+
+      // DB composite FK (deck_id, super_like_place_id) -> deck_places(deck_id, place_id) guarantees
+      // that superLikePlaceId belongs to the round's deck.
+      // Note for T05: The voting service submit endpoint must validate that superLikePlaceId
+      // corresponds to a choice explicitly marked 'LIKE' on this ballot (BR-23, AC-08.2/08.9).
+      const ballot = await createAcceptedBallot({
+        roundId: round.id,
+        participantId: host.id,
+        deckId: deck.id,
+        deckVersion: deck.version,
+        superLikePlaceId: deck.places[0]!.placeId,
+        normalizedHash: 'super-like-t05-doc-hash',
+        choices: [
+          { placeId: deck.places[0]!.placeId, decision: 'LIKE' },
+          { placeId: deck.places[1]!.placeId, decision: 'PASS' },
+        ],
+      });
+
+      expect(ballot.superLikePlaceId).toBe(deck.places[0]!.placeId);
     });
   });
 
@@ -222,6 +287,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
         roundId: round.id,
         participantId: host.id,
         deckId: deck.id,
+        deckVersion: deck.version,
         superLikePlaceId: deck.places[0]!.placeId,
         normalizedHash: 'repo-helper-test-hash',
         choices: [
@@ -254,6 +320,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
         roundId: round.id,
         participantId: host.id,
         deckId: deck.id,
+        deckVersion: deck.version,
         normalizedHash: 'count-test-hash-1',
         choices: [{ placeId: deck.places[0]!.placeId, decision: 'LIKE' }],
       });
@@ -264,6 +331,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
         roundId: round.id,
         participantId: guests[0]!.id,
         deckId: deck.id,
+        deckVersion: deck.version,
         normalizedHash: 'count-test-hash-2',
         choices: [{ placeId: deck.places[0]!.placeId, decision: 'PASS' }],
       });
@@ -274,6 +342,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
         roundId: round.id,
         participantId: guests[1]!.id,
         deckId: deck.id,
+        deckVersion: deck.version,
         normalizedHash: 'count-test-hash-3',
         choices: [{ placeId: deck.places[0]!.placeId, decision: 'LIKE' }],
       });
