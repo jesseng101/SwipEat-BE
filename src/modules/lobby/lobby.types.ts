@@ -3,6 +3,7 @@
 // RoomDto and ParticipantDto are re-exported from room.mapper.ts to avoid drift.
 // LobbyEventType is re-exported from lobby.events.ts.
 import type { Participant } from '@prisma/client';
+import type { ContextServerToClientEvents } from '../context/context.types.js';
 import type { ParticipantDto, RoomDto } from '../room/room.mapper.js';
 import type { LobbyEventType } from './lobby.events.js';
 
@@ -24,7 +25,7 @@ export interface LobbyStateDto {
 
 // ─── Socket.IO typed interfaces ───────────────────────────────────────────────
 
-export interface ServerToClientEvents {
+export interface ServerToClientEvents extends ContextServerToClientEvents {
   'lobby:state': (state: LobbyStateDto) => void;
   'session:ended': (payload: { reason: 'LEFT' }) => void;
   'room:closed': (payload: { roomCode: string }) => void;
