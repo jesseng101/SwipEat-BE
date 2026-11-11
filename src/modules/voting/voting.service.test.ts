@@ -4,12 +4,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../common/errors.js';
 import { hashToken } from '../../lib/crypto.js';
 import { prisma } from '../../lib/prisma.js';
+import { getIo } from '../lobby/lobby.gateway.js';
+import { emitVoteStatusChanged } from './voting.events.js';
 import {
+  ALLOWED_VOTING_PHASES,
   assertDeckIntegrity,
   authenticateVotingParticipant,
   loadVotingEntry,
   loadVotingRoster,
+  loadVotingRosterSnapshot,
 } from './voting.service.js';
+
+vi.mock('../lobby/lobby.gateway.js', () => ({
+  getIo: vi.fn(),
+}));
 
 vi.mock('../../lib/prisma.js', () => ({
   prisma: {
@@ -18,6 +26,7 @@ vi.mock('../../lib/prisma.js', () => ({
     },
     round: {
       findFirst: vi.fn(),
+      findUnique: vi.fn(),
     },
     roundParticipant: {
       findUnique: vi.fn(),
@@ -289,21 +298,156 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
       );
     });
 
-    it('throws DECK_INVALID when deck is not the active locked deck for the round', () => {
+    it('throws DECK_INVALID when deck is not in ALLOWED_VOTING_PHASES', () => {
       const validDeck = makeDeck(12);
       expect(() =>
         assertDeckIntegrity(validDeck, { ...MOCK_ROUND, phase: 'COLLECTING' }),
       ).toThrowError(expect.objectContaining({ code: 'DECK_INVALID' }));
     });
 
-    it('passes assertion when deck is valid (1..20 unique places in DECK_READY round)', () => {
+    it('passes assertion when deck is valid and round phase is in ALLOWED_VOTING_PHASES', () => {
       const validDeck = makeDeck(12);
-      expect(() => assertDeckIntegrity(validDeck, MOCK_ROUND)).not.toThrow();
+      for (const phase of ALLOWED_VOTING_PHASES) {
+        expect(() => assertDeckIntegrity(validDeck, { ...MOCK_ROUND, phase })).not.toThrow();
+      }
     });
   });
 
-  describe('loadVotingRoster & loadVotingEntry (T04 / T06)', () => {
-    it('loadVotingRoster returns participant status without leaking choices or progress', async () => {
+  describe('loadVotingRosterSnapshot & loadVotingEntry (T04 / T06)', () => {
+    it('returns deterministic initial roster with updatedAt = round.startedAt when 0 ballots submitted', async () => {
+      const startedAt = new Date('2026-11-10T10:00:00.000Z');
+      vi.mocked(prisma.round.findUnique).mockResolvedValue({
+        id: 'round-uuid-1',
+        startedAt,
+      } as never);
+
+      const members = [
+        {
+          participantId: 'p1',
+          participant: {
+            id: 'p1',
+            nickname: 'HostUser',
+            role: 'HOST',
+            joinedAt: new Date('2026-11-10T09:00:00Z'),
+          },
+        },
+        {
+          participantId: 'p2',
+          participant: {
+            id: 'p2',
+            nickname: 'Guest1',
+            role: 'GUEST',
+            joinedAt: new Date('2026-11-10T09:05:00Z'),
+          },
+        },
+      ];
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue(members as never);
+      vi.mocked(prisma.ballot.findMany).mockResolvedValue([]);
+
+      const snapshot = await loadVotingRosterSnapshot('round-uuid-1');
+
+      expect(snapshot.roundId).toBe('round-uuid-1');
+      expect(snapshot.updatedAt).toBe(startedAt.toISOString());
+      expect(snapshot.roster).toHaveLength(2);
+      expect(snapshot.roster[0]!.status).toBe('PENDING');
+      expect(snapshot.roster[1]!.status).toBe('PENDING');
+    });
+
+    it('derives updatedAt from max(ballots.acceptedAt) and updates status to SUBMITTED', async () => {
+      const startedAt = new Date('2026-11-10T10:00:00.000Z');
+      const ballotTime1 = new Date('2026-11-10T10:02:00.000Z');
+      const ballotTime2 = new Date('2026-11-10T10:05:00.000Z');
+
+      vi.mocked(prisma.round.findUnique).mockResolvedValue({
+        id: 'round-uuid-1',
+        startedAt,
+      } as never);
+
+      const members = [
+        {
+          participantId: 'p1',
+          participant: {
+            id: 'p1',
+            nickname: 'HostUser',
+            role: 'HOST',
+            joinedAt: new Date('2026-11-10T09:00:00Z'),
+          },
+        },
+        {
+          participantId: 'p2',
+          participant: {
+            id: 'p2',
+            nickname: 'Guest1',
+            role: 'GUEST',
+            joinedAt: new Date('2026-11-10T09:05:00Z'),
+          },
+        },
+      ];
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue(members as never);
+      vi.mocked(prisma.ballot.findMany).mockResolvedValue([
+        { participantId: 'p1', acceptedAt: ballotTime1 },
+        { participantId: 'p2', acceptedAt: ballotTime2 },
+      ] as never);
+
+      const snapshot = await loadVotingRosterSnapshot('round-uuid-1');
+
+      expect(snapshot.roundId).toBe('round-uuid-1');
+      // Must be max(ballotTime1, ballotTime2) = ballotTime2
+      expect(snapshot.updatedAt).toBe(ballotTime2.toISOString());
+      expect(snapshot.roster[0]!.status).toBe('SUBMITTED');
+      expect(snapshot.roster[1]!.status).toBe('SUBMITTED');
+    });
+
+    it('snapshot concurrency regression: older snapshot has older updatedAt, preventing stale overwrites', async () => {
+      const startedAt = new Date('2026-11-10T10:00:00.000Z');
+      const t1 = new Date('2026-11-10T10:01:00.000Z');
+      const t2 = new Date('2026-11-10T10:03:00.000Z');
+
+      vi.mocked(prisma.round.findUnique).mockResolvedValue({
+        id: 'round-uuid-1',
+        startedAt,
+      } as never);
+
+      const members = [
+        {
+          participantId: 'p1',
+          participant: { id: 'p1', nickname: 'Host', role: 'HOST', joinedAt: new Date() },
+        },
+        {
+          participantId: 'p2',
+          participant: { id: 'p2', nickname: 'Guest', role: 'GUEST', joinedAt: new Date() },
+        },
+      ];
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue(members as never);
+
+      // Snapshot 1 (only p1 submitted at t1)
+      vi.mocked(prisma.ballot.findMany).mockResolvedValueOnce([
+        { participantId: 'p1', acceptedAt: t1 },
+      ] as never);
+      const snapshot1 = await loadVotingRosterSnapshot('round-uuid-1');
+
+      // Snapshot 2 (both p1 and p2 submitted at t2)
+      vi.mocked(prisma.ballot.findMany).mockResolvedValueOnce([
+        { participantId: 'p1', acceptedAt: t1 },
+        { participantId: 'p2', acceptedAt: t2 },
+      ] as never);
+      const snapshot2 = await loadVotingRosterSnapshot('round-uuid-1');
+
+      expect(new Date(snapshot1.updatedAt).getTime()).toBeLessThan(
+        new Date(snapshot2.updatedAt).getTime(),
+      );
+      // Client comparing snapshot1 against snapshot2 will discard snapshot1 as older
+      expect(snapshot1.roster.filter((r) => r.status === 'SUBMITTED')).toHaveLength(1);
+      expect(snapshot2.roster.filter((r) => r.status === 'SUBMITTED')).toHaveLength(2);
+    });
+
+    it('loadVotingRoster returns participant status without leaking choices, progress or secrets', async () => {
+      const startedAt = new Date('2026-11-10T10:00:00.000Z');
+      vi.mocked(prisma.round.findUnique).mockResolvedValue({
+        id: 'round-uuid-1',
+        startedAt,
+      } as never);
+
       const members = [
         {
           participantId: 'p1',
@@ -326,7 +470,9 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
       ];
 
       vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue(members as never);
-      vi.mocked(prisma.ballot.findMany).mockResolvedValue([{ participantId: 'p1' }] as never);
+      vi.mocked(prisma.ballot.findMany).mockResolvedValue([
+        { participantId: 'p1', acceptedAt: new Date() },
+      ] as never);
 
       const roster = await loadVotingRoster('round-uuid-1');
 
@@ -350,10 +496,11 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
         expect(entry).not.toHaveProperty('progress');
         expect(entry).not.toHaveProperty('superLike');
         expect(entry).not.toHaveProperty('totals');
+        expect(entry).not.toHaveProperty('score');
       }
     });
 
-    it('loadVotingEntry returns places and roster without duplicate aliases or leaked fields', async () => {
+    it('loadVotingEntry returns roundId, me, places and roster without duplicate aliases or leaked fields', async () => {
       const places: DeckPlace[] = [
         {
           id: 'dp-1',
@@ -388,6 +535,11 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
         places,
       } as never);
 
+      vi.mocked(prisma.round.findUnique).mockResolvedValue({
+        id: MOCK_ROUND.id,
+        startedAt: new Date(),
+      } as never);
+
       vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue([
         {
           participantId: 'p1',
@@ -403,8 +555,10 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
 
       const entry = await loadVotingEntry(MOCK_ROUND, 'p1');
 
+      expect(entry.roundId).toBe(MOCK_ROUND.id);
       expect(entry.deckId).toBe('deck-uuid-1');
       expect(entry.deckVersion).toBe(2);
+      expect(entry.me).toEqual({ participantId: 'p1' });
       expect(entry.myStatus).toBe('PENDING');
       expect(entry).not.toHaveProperty('status'); // redundant alias removed
 
@@ -414,6 +568,95 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
       expect(place.distanceKm).toBe(1.2);
       expect(place).not.toHaveProperty('image'); // redundant alias removed
       expect(place).not.toHaveProperty('estimatedDistance'); // redundant alias removed
+    });
+  });
+
+  describe('emitVoteStatusChanged (T06)', () => {
+    it('broadcasts vote:status-changed targeting eligible participants with single io.to([...rooms]).emit', async () => {
+      const mockEmit = vi.fn();
+      const mockTo = vi.fn().mockReturnValue({ emit: mockEmit });
+      vi.mocked(getIo).mockReturnValue({ to: mockTo } as never);
+
+      const startedAt = new Date('2026-11-10T10:00:00.000Z');
+      const ballotTime = new Date('2026-11-10T10:02:00.000Z');
+      vi.mocked(prisma.round.findUnique).mockResolvedValue({
+        id: 'round-uuid-1',
+        startedAt,
+      } as never);
+
+      const members = [
+        {
+          participantId: 'p1',
+          participant: { id: 'p1', nickname: 'Host', role: 'HOST', joinedAt: new Date() },
+        },
+        {
+          participantId: 'p2',
+          participant: { id: 'p2', nickname: 'Guest', role: 'GUEST', joinedAt: new Date() },
+        },
+      ];
+      // roundParticipant.findMany called by both emitVoteStatusChanged and loadVotingRosterSnapshot
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue(members as never);
+      vi.mocked(prisma.ballot.findMany).mockResolvedValue([
+        { participantId: 'p1', acceptedAt: ballotTime },
+      ] as never);
+
+      const payload = await emitVoteStatusChanged('room-uuid-1', 'round-uuid-1');
+
+      // Uses single io.to([...rooms]) call
+      expect(mockTo).toHaveBeenCalledTimes(1);
+      expect(mockTo).toHaveBeenCalledWith(['participant:p1', 'participant:p2']);
+      expect(mockEmit).toHaveBeenCalledTimes(1);
+      expect(mockEmit).toHaveBeenCalledWith('vote:status-changed', payload);
+
+      // Payload contains roundId, data-derived updatedAt, and roster
+      expect(payload.roundId).toBe('round-uuid-1');
+      expect(payload.updatedAt).toBe(ballotTime.toISOString());
+      expect(payload.roster).toHaveLength(2);
+      expect(payload.roster[0]!.status).toBe('SUBMITTED');
+      expect(payload.roster[1]!.status).toBe('PENDING');
+
+      // Privacy: no choices leaked
+      expect(payload).not.toHaveProperty('choices');
+      expect(payload).not.toHaveProperty('superLike');
+    });
+
+    it('accepts preloaded snapshot directly to avoid redundant DB queries', async () => {
+      const mockEmit = vi.fn();
+      const mockTo = vi.fn().mockReturnValue({ emit: mockEmit });
+      vi.mocked(getIo).mockReturnValue({ to: mockTo } as never);
+
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue([
+        { participantId: 'p1' },
+      ] as never);
+
+      const preloaded = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+        ],
+        updatedAt: '2026-11-10T10:02:00.000Z',
+      };
+
+      const result = await emitVoteStatusChanged('room-uuid-1', 'round-uuid-1', preloaded);
+
+      expect(result).toBe(preloaded);
+      expect(mockTo).toHaveBeenCalledWith(['participant:p1']);
+      expect(mockEmit).toHaveBeenCalledWith('vote:status-changed', preloaded);
+    });
+
+    it('catches and logs errors without throwing when getIo throws', async () => {
+      vi.mocked(getIo).mockImplementation(() => {
+        throw new Error('Socket.IO not initialized');
+      });
+
+      vi.mocked(prisma.round.findUnique).mockResolvedValue({
+        id: 'round-uuid-1',
+        startedAt: new Date(),
+      } as never);
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue([]);
+      vi.mocked(prisma.ballot.findMany).mockResolvedValue([]);
+
+      await expect(emitVoteStatusChanged('room-uuid-1', 'round-uuid-1')).resolves.toBeDefined();
     });
   });
 });

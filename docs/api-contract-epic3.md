@@ -103,7 +103,7 @@ New codes for EPIC 3:
 | **409** | `ALREADY_SUBMITTED_CONFLICT` | Participant already has an accepted ballot for this round and the new request has **different** normalized choices or Super Like. Not overwritten | BR-16, FR-25, FR-40, VE-17, AC-08.7 |
 | **422** | `INVALID_BALLOT`             | Payload is well-formed but not a valid complete ballot – see `details[].rule` (§4.3.3). Whole payload rejected, nothing stored                    | BR-15, BR-22, BR-23, VE-11, VE-24   |
 
-Reused from EPIC 1 / EPIC 2: `VALIDATION_ERROR` (400 – malformed body), `INVALID_ROOM_CODE` (400), `INVALID_SESSION` (401), `NOT_A_PARTICIPANT` (403), `CONTEXT_NOT_STARTED` (409 – no active round), `ROOM_CLOSED` / `ROOM_EXPIRED` (410 – FR-02, FR-29, VE-02, AC-09.2), `INTERNAL_ERROR` (500).
+Reused from EPIC 1 / EPIC 2: `VALIDATION_ERROR` (400 – malformed body), `INVALID_ROOM_CODE` (400), `INVALID_SESSION` (401), `NOT_A_PARTICIPANT` (403), `CONTEXT_NOT_STARTED` (409 – no active round), `ROOM_CLOSED` / `ROOM_EXPIRED` (410 – BR-18, FR-02, FR-29, VE-02, AC-09.2), `INTERNAL_ERROR` (500).
 
 Successful outcomes (not errors) of `POST /voting/ballot`: `201 ACCEPTED`, `200 ALREADY_ACCEPTED` (§4.3.2).
 
@@ -154,14 +154,14 @@ One shared guard (`requireVotingParticipant`, T04) – the same order everywhere
 
 ## 4. Endpoints
 
-| #   | Method & path                           | Allowed phases                 | Status                  |
-| --- | --------------------------------------- | ------------------------------ | ----------------------- |
-| 4.1 | `GET /rooms/:roomCode/voting`           | `DECK_READY`                   | ✅ (🚧 `roundId`, `me`) |
-| 4.2 | `GET /rooms/:roomCode/voting/status`    | `DECK_READY` (+ EPIC 4 phases) | ✅                      |
-| 4.3 | `POST /rooms/:roomCode/voting/ballot`   | `DECK_READY`                   | 🚧 T05                  |
-| 4.4 | `GET /rooms/:roomCode/voting/ballot/me` | `DECK_READY` (+ EPIC 4 phases) | 🚧 T05                  |
+| #   | Method & path                           | Allowed phases                 | Status |
+| --- | --------------------------------------- | ------------------------------ | ------ |
+| 4.1 | `GET /rooms/:roomCode/voting`           | `DECK_READY`                   | ✅     |
+| 4.2 | `GET /rooms/:roomCode/voting/status`    | `DECK_READY` (+ EPIC 4 phases) | ✅     |
+| 4.3 | `POST /rooms/:roomCode/voting/ballot`   | `DECK_READY`                   | 🚧 T05 |
+| 4.4 | `GET /rooms/:roomCode/voting/ballot/me` | `DECK_READY` (+ EPIC 4 phases) | 🚧 T05 |
 
-"EPIC 4 phases" = the result phases the EPIC 4 contract adds after `DECK_READY`. Until then they are `DECK_READY` only; EPIC 4 extends `ALLOWED_VOTING_PHASES` for §4.2 and §4.4 so a submitted participant can still recover their status on the Waiting screen.
+"EPIC 4 phases" = agreement on post-`DECK_READY` Epic 4 phases (e.g. tallying / results) is pending between teams. Until formal agreement, allowed phases are locked to `DECK_READY` only (`ALLOWED_VOTING_PHASES = ['DECK_READY']`). Both `assertDeckIntegrity` and `authenticateVotingParticipant` share this constant. When the Epic 4 contract lands, `ALLOWED_VOTING_PHASES` will be extended for §4.2 and §4.4 so a submitted participant can recover their status on the Waiting screen without receiving `409 DECK_INVALID` or `409 ROUND_NOT_READY`.
 
 ### 4.1. GET `/rooms/:roomCode/voting` – Voting Entry (T04, FR-01…FR-05, FR-31, FR-32)
 
@@ -224,9 +224,9 @@ Loads the locked Master Deck, the caller's status and the roster. Called on ente
 
 Field specifications:
 
-- `roundId`, `deckId`, `deckVersion`, `me.participantId`: identify the local draft scope (BR-13, FR-12, FR-13). FE sends `roundId` / `deckId` / `deckVersion` back in §4.3. 🚧 `roundId` and `me` are new in v0.2.0 (BE: add to `VotingEntryDto`).
+- `roundId`, `deckId`, `deckVersion`, `me.participantId`: identify the local draft scope (BR-13, FR-12, FR-13). FE sends `roundId` / `deckId` / `deckVersion` back in §4.3. Implemented in `VotingEntryDto`.
 - `places`: sorted strictly by `rank` ASC (1…N, 1 ≤ N ≤ 20). Every eligible client receives exactly the same IDs, order and snapshot fields (NFR-05).
-- `myStatus`: `SUBMITTED` → FE shows Submitted / Locked, clears any local draft and never restores editing (AC-05.6, UC-05 A2).
+- `myStatus`: `SUBMITTED` → FE shows Submitted / Locked, clears any local draft and never restores editing (AC-05.6, UC-05 A2). Also provides lost-response / retry status recovery (FR-26, VE-26): if a submission timed out or response was lost, calling this endpoint recovers whether the ballot was accepted (`SUBMITTED`) or should be retried (`PENDING`).
 - `roster`: current-round, non-excluded participants only; Host first, then `joinedAt` ASC. Status only (BR-19).
 
 Errors: §3.1 steps 1–6.
@@ -263,11 +263,20 @@ Returns the authoritative roster status. Used by the Vote Status panel (WF-06) o
 }
 ```
 
-🚧 v0.1.0 returned a bare array. v0.2.0 wraps it with `roundId` and `updatedAt` so it has the same shape as `vote:status-changed` (§5.1) and FE can apply one reducer to both (BE: update route + tests).
+Both `GET /voting/status` and `vote:status-changed` (§5.1) return `{ roundId, roster, updatedAt }` from the same consistent database snapshot. Never timestamped at emit time.
+
+#### Revision & updatedAt Semantics (T06)
+
+- **Data-derived timestamp**: `updatedAt` is derived directly from the database snapshot: `max(ballots.acceptedAt)` when accepted ballots exist for the round; defaults to `round.startedAt` for the initial roster (deterministic initial/null state). This eliminates the race where two concurrent submits cause an older roster to be stamped with a newer emit time.
+- **Equal timestamps limitation**: If two submissions commit in the same millisecond timestamp tick, their `updatedAt` values will be identical. FE clients MUST apply incoming updates when `incoming.updatedAt >= current.updatedAt` or apply deterministic reconciliation if the roster contents have changed.
+- **Departures and exclusions limitation**: If a participant disconnects, leaves, or is marked excluded mid-round without a new ballot being accepted, `updatedAt` remains the latest ballot's timestamp (or round start time), because no ballot mutation occurred. Clients reconcile roster membership authoritatively on reconnect or explicit fetch.
+- **Secrecy**: Only public participant identity (`participantId`, `displayName`, `isHost`) and status (`PENDING` | `SUBMITTED`) are returned. Strictly no choices, swipe progress, interim Super Like or score totals are ever included.
 
 ---
 
-### 4.3. POST `/rooms/:roomCode/voting/ballot` – Submit Ballot (T05, UC-04, US-08, FR-21…FR-25, FR-28)
+### 4.3. POST `/rooms/:roomCode/voting/ballot` – Submit Ballot (🚧 Planned – T05; UC-04, US-08, FR-21…FR-25, FR-28)
+
+> **Notice**: This endpoint is planned for **T05** and is **not** implemented on this branch. It is documented here to define the contract and lock down the request and response shapes. Do not implement unrelated POST endpoints.
 
 Submits the complete, immutable ballot. FE calls it **only** from Confirm Submit in the mandatory dialog (BR-28, FR-22, D-13); opening the dialog or Cancel sends nothing.
 
@@ -385,6 +394,17 @@ After the guard (§3.1 steps 1–6):
 
 After a `201` commit only: emit `vote:status-changed` (§5.1).
 
+#### 4.3.5 T05 Implementation Checklist
+
+When implementing `POST /rooms/:roomCode/voting/ballot` in T05:
+
+- [ ] **Transaction commit order**: Invoke `vote:status-changed` event ONLY after the ballot transaction successfully commits to the database (never inside an uncommitted transaction, and never on `200 ALREADY_ACCEPTED` or `409 ALREADY_SUBMITTED_CONFLICT`).
+- [ ] **Super Like consistency**: Require that `superLikePlaceId` (when present) is a `LIKE` choice on the same submitted ballot (BR-10, BR-23, AC-08.9). Reject invalid Super Like with `422 INVALID_BALLOT` rule `INVALID_SUPER_LIKE`.
+- [ ] **Deck consistency**: Validate that submitted `roundId`, `deckId`, and `deckVersion` match the active locked deck (`409 DECK_MISMATCH`), and all `choices` match the exact places in the locked deck (`422 INVALID_BALLOT` rules `INCOMPLETE`, `DUPLICATE_PLACE`, `EXTRA_PLACE`).
+- [ ] **Idempotent / locked response shapes**: Return explicit shapes: `201 Created` on first acceptance, `200 OK` with `outcome: "ALREADY_ACCEPTED"` on equivalent retry, and `409 ALREADY_SUBMITTED_CONFLICT` with caller's `acceptedBallot` if already submitted with different choices.
+- [ ] **Lost-response recovery**: Document and support retry recovery (FR-26, VE-26) via `myStatus` in `GET /rooms/:roomCode/voting` (§4.1) and planned `GET /rooms/:roomCode/voting/ballot/me` (§4.4).
+- [ ] **Scope boundary**: Do not implement any unrelated POST endpoints.
+
 ---
 
 ### 4.4. GET `/rooms/:roomCode/voting/ballot/me` – My Submission Status (T05, FR-26, VE-13, VE-26, AC-09.3)
@@ -460,7 +480,8 @@ Sent immediately **after** an accepted ballot transaction commits (`201` only �
 }
 ```
 
-- 🚧 `roundId` is new in v0.2.0 (BE: add to `VoteStatusChangedPayload`).
+- `roundId`, `roster`, and data-derived `updatedAt` are implemented in `VoteStatusChangedPayload` and match the §4.2 response shape exactly.
+- Broadcast uses a single `io.to([...rooms]).emit(...)` targeting `participant:<id>` for non-excluded members only.
 - FE MUST ignore a payload whose `roundId` ≠ its current round, or whose `updatedAt` is older than the latest one applied (out-of-order events).
 - If the caller's own entry becomes `SUBMITTED` (accepted from another tab), FE locks and clears the draft (FR-39, AC-05.8).
 - Missed events are recovered with §4.2 on reconnect.
@@ -537,7 +558,8 @@ interface LocalVoteDraft {
 
 ## 8. Changelog
 
-| Version | Date        | Changes                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| v0.2.0  | 11 Nov 2026 | Aligned with Spec v1.2: shared DTOs; `roundId` + `me` in §4.1; §4.2 wrapped with `roundId`/`updatedAt`; full §4.3 (request table, `201 ACCEPTED` / `200 ALREADY_ACCEPTED`, conflict body, validation order, `INVALID_BALLOT` rules, normalization); new §4.4 `GET /voting/ballot/me`; `DECK_MISMATCH`, `INVALID_BALLOT`; `roundId` in `vote:status-changed`; new `voting:terminated`; reused events; VE-01…VE-26 map; local draft shape; fixed Spec refs |
-| v0.1.0  | 10 Nov 2026 | Initial: voting entry, roster status, ballot request, `vote:status-changed`                                                                                                                                                                                                                                                                                                                                                                              |
+| Version | Date        | Changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v0.2.1  | 11 Nov 2026 | Address PR #34 review: REST §4.2 and socket §5.1 share consistent data-derived snapshot (`updatedAt` from `max(ballots.acceptedAt)` or initial `round.startedAt`); documented equal-timestamp and departure limitations; phase gating aligned with pending Epic 4 agreement (`ALLOWED_VOTING_PHASES = ['DECK_READY']` in both guard and deck check); T05 checklist and lost-response recovery (§4.1 / §4.4) documented; `ROOM_CLOSED` citations fixed to `BR-18, VE-02`. FE shape compatibility risk noted (FE #32 schemas pending v0.2.x alignment). |
+| v0.2.0  | 11 Nov 2026 | Aligned with Spec v1.2: shared DTOs; `roundId` + `me` in §4.1; §4.2 wrapped with `roundId`/`updatedAt`; full §4.3 (request table, `201 ACCEPTED` / `200 ALREADY_ACCEPTED`, conflict body, validation order, `INVALID_BALLOT` rules, normalization); new §4.4 `GET /voting/ballot/me`; `DECK_MISMATCH`, `INVALID_BALLOT`; `roundId` in `vote:status-changed`; new `voting:terminated`; reused events; VE-01…VE-26 map; local draft shape; fixed Spec refs                                                                                              |
+| v0.1.0  | 10 Nov 2026 | Initial: voting entry, roster status, ballot request, `vote:status-changed`                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |

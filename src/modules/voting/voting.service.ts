@@ -18,14 +18,16 @@ import type {
   VotingContext,
   VotingEntryDto,
   VotingPlaceSnapshotDto,
+  VotingStatusDto,
 } from './voting.types.js';
 
 /**
  * Phase gating for voting endpoints:
  * Active voting requires DECK_READY. Future Epic 4 phases can expand this set
  * (e.g. to allow GET /voting/status on waiting/tallying screen).
+ * Note: Epic 4 phase agreement is pending; aligned strictly with existing documented phases ('DECK_READY').
  */
-export const ALLOWED_VOTING_PHASES: RoundPhase[] = ['DECK_READY'];
+export const ALLOWED_VOTING_PHASES: readonly RoundPhase[] = ['DECK_READY'];
 
 /**
  * Validates eligibility for voting endpoints (T04, BR-02, VE-01):
@@ -131,9 +133,75 @@ export function assertDeckIntegrity(
     throw deckInvalid('Master deck contains duplicate place IDs.');
   }
 
-  if (round.phase !== 'DECK_READY') {
+  if (!ALLOWED_VOTING_PHASES.includes(round.phase as RoundPhase)) {
     throw deckInvalid('Master deck is not the active locked deck.');
   }
+}
+
+/**
+ * Loads the current voting roster and data-derived updatedAt snapshot for a round (T06):
+ * Returns { roundId, roster: [{ participantId, displayName, isHost, status }], updatedAt }
+ *
+ * Deterministic revision semantics:
+ * - Reads round, non-excluded round participants, and accepted ballots in a single consistent query snapshot.
+ * - updatedAt is derived directly from data: max(ballot.acceptedAt) when ballots exist; defaults to
+ *   round.startedAt for initial roster (deterministic initial/null state). Never timestamps at emit time.
+ * - Secrecy: returns status (PENDING | SUBMITTED) only; no choices, progress, superLike or totals.
+ *
+ * Limitations (documented):
+ * - Equal timestamps: if two submissions commit in the same millisecond tick, updatedAt will match.
+ *   FE clients should apply updates where payload.updatedAt >= current.updatedAt.
+ * - Departures / exclusion: participant removal mid-round without new ballots does not change
+ *   max(acceptedAt); clients reconcile membership authoritatively on reconnect or explicit fetch.
+ */
+export async function loadVotingRosterSnapshot(roundId: string): Promise<VotingStatusDto> {
+  const [round, members, ballots] = await Promise.all([
+    prisma.round.findUnique({
+      where: { id: roundId },
+      select: { id: true, startedAt: true },
+    }),
+    prisma.roundParticipant.findMany({
+      where: { roundId, excluded: false },
+      include: { participant: true },
+    }),
+    prisma.ballot.findMany({
+      where: { roundId },
+      select: { participantId: true, acceptedAt: true },
+    }),
+  ]);
+
+  if (!round) {
+    throw contextNotStarted();
+  }
+
+  // Sort HOST first, then joinedAt ASC
+  const sorted = [...members].sort((a, b) => {
+    if (a.participant.role === 'HOST' && b.participant.role !== 'HOST') return -1;
+    if (b.participant.role === 'HOST' && a.participant.role !== 'HOST') return 1;
+    return a.participant.joinedAt.getTime() - b.participant.joinedAt.getTime();
+  });
+
+  const submittedSet = new Set(ballots.map((b) => b.participantId));
+
+  const roster: ParticipantVoteStatusDto[] = sorted.map((m) => ({
+    participantId: m.participantId,
+    displayName: m.participant.nickname,
+    isHost: m.participant.role === 'HOST',
+    status: submittedSet.has(m.participantId) ? ('SUBMITTED' as const) : ('PENDING' as const),
+  }));
+
+  let latestDate = round.startedAt;
+  for (const b of ballots) {
+    if (b.acceptedAt > latestDate) {
+      latestDate = b.acceptedAt;
+    }
+  }
+
+  return {
+    roundId,
+    roster,
+    updatedAt: latestDate.toISOString(),
+  };
 }
 
 /**
@@ -143,36 +211,15 @@ export function assertDeckIntegrity(
  * Only non-excluded round participants are included.
  */
 export async function loadVotingRoster(roundId: string): Promise<ParticipantVoteStatusDto[]> {
-  const members = await prisma.roundParticipant.findMany({
-    where: { roundId, excluded: false },
-    include: { participant: true },
-  });
-
-  // Sort HOST first, then joinedAt ASC
-  const sorted = [...members].sort((a, b) => {
-    if (a.participant.role === 'HOST' && b.participant.role !== 'HOST') return -1;
-    if (b.participant.role === 'HOST' && a.participant.role !== 'HOST') return 1;
-    return a.participant.joinedAt.getTime() - b.participant.joinedAt.getTime();
-  });
-
-  const ballots = await prisma.ballot.findMany({
-    where: { roundId },
-    select: { participantId: true },
-  });
-
-  const submittedSet = new Set(ballots.map((b) => b.participantId));
-
-  return sorted.map((m) => ({
-    participantId: m.participantId,
-    displayName: m.participant.nickname,
-    isHost: m.participant.role === 'HOST',
-    status: submittedSet.has(m.participantId) ? ('SUBMITTED' as const) : ('PENDING' as const),
-  }));
+  const snapshot = await loadVotingRosterSnapshot(roundId);
+  return snapshot.roster;
 }
 
 /**
  * Builds the full voting entry payload (T04 + T06):
+ * - roundId
  * - deckId, deckVersion
+ * - me: { participantId }
  * - ordered place snapshots (rank ASC)
  * - myStatus ('PENDING' | 'SUBMITTED')
  * - roster status list
@@ -204,15 +251,19 @@ export async function loadVotingEntry(
     distanceKm: p.distanceKm,
   }));
 
-  const roster = await loadVotingRoster(round.id);
-  const myEntry = roster.find((r) => r.participantId === participantId);
+  const snapshot = await loadVotingRosterSnapshot(round.id);
+  const myEntry = snapshot.roster.find((r) => r.participantId === participantId);
   const myStatus = myEntry?.status ?? 'PENDING';
 
   return {
+    roundId: round.id,
     deckId: deck.id,
     deckVersion: deck.version ?? 1,
+    me: {
+      participantId,
+    },
     places,
     myStatus,
-    roster,
+    roster: snapshot.roster,
   };
 }

@@ -4,7 +4,7 @@ import {
   type AuthenticatedVotingRequest,
   requireCurrentRoundParticipant,
 } from './voting.middleware.js';
-import { loadVotingEntry, loadVotingRoster } from './voting.service.js';
+import { loadVotingEntry, loadVotingRosterSnapshot } from './voting.service.js';
 
 export const votingRouter = Router();
 
@@ -29,7 +29,7 @@ votingRouter.get(
 
 /**
  * T06: GET /rooms/:roomCode/voting/status
- * Returns [{ participantId, displayName, isHost, status: PENDING|SUBMITTED }]
+ * Returns { roundId, roster: [{ participantId, displayName, isHost, status: PENDING|SUBMITTED }], updatedAt }
  * for eligible current-round participants.
  */
 votingRouter.get(
@@ -38,8 +38,8 @@ votingRouter.get(
   async (req, res, next) => {
     try {
       const { round } = (req as AuthenticatedVotingRequest).votingContext!;
-      const roster = await loadVotingRoster(round.id);
-      res.status(200).json(roster);
+      const status = await loadVotingRosterSnapshot(round.id);
+      res.status(200).json(status);
     } catch (err) {
       next(err);
     }

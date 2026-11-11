@@ -27,6 +27,8 @@ describe('E3-T04: Voting entry API & deck integrity check', () => {
     const res = await request(app).get(urlVoting(room.roomCode)).set(asBearer(host.token));
 
     expect(res.status).toBe(200);
+    expect(res.body.roundId).toBe(fixture.round.id);
+    expect(res.body.me).toEqual({ participantId: host.id });
     expect(res.body.deckId).toBe(fixture.deck.id);
     expect(res.body.deckVersion).toBe(1);
     expect(res.body.places).toHaveLength(12);
@@ -175,20 +177,24 @@ describe('E3-T06: Vote Status service & real-time status', () => {
     const { room, round, host, guests, deck } = fixture;
     const guest = guests[0]!;
 
-    // Initial status: both PENDING
+    // Initial status: both PENDING, deterministic initial updatedAt = round.startedAt
     const initialRes = await request(app).get(urlStatus(room.roomCode)).set(asBearer(host.token));
     expect(initialRes.status).toBe(200);
-    expect(Array.isArray(initialRes.body)).toBe(true);
-    expect(initialRes.body).toHaveLength(2);
+    expect(initialRes.body.roundId).toBe(round.id);
+    expect(Array.isArray(initialRes.body.roster)).toBe(true);
+    expect(initialRes.body.roster).toHaveLength(2);
+    expect(new Date(initialRes.body.updatedAt).toISOString()).toBe(round.startedAt.toISOString());
     expect(
-      initialRes.body.find((p: { participantId: string }) => p.participantId === host.id).status,
+      initialRes.body.roster.find((p: { participantId: string }) => p.participantId === host.id)
+        .status,
     ).toBe('PENDING');
     expect(
-      initialRes.body.find((p: { participantId: string }) => p.participantId === guest.id).status,
+      initialRes.body.roster.find((p: { participantId: string }) => p.participantId === guest.id)
+        .status,
     ).toBe('PENDING');
 
     // Host submits ballot
-    await createAcceptedBallot({
+    const accepted = await createAcceptedBallot({
       roundId: round.id,
       participantId: host.id,
       deckId: deck.id,
@@ -197,13 +203,17 @@ describe('E3-T06: Vote Status service & real-time status', () => {
       choices: [{ placeId: deck.places[0]!.placeId, decision: 'LIKE' }],
     });
 
-    // Updated status: Host is SUBMITTED, Guest is PENDING
+    // Updated status: Host is SUBMITTED, Guest is PENDING, updatedAt derived from acceptedAt
     const updatedRes = await request(app).get(urlStatus(room.roomCode)).set(asBearer(guest.token));
     expect(updatedRes.status).toBe(200);
-    const hostEntry = updatedRes.body.find(
+    expect(updatedRes.body.roundId).toBe(round.id);
+    expect(new Date(updatedRes.body.updatedAt).toISOString()).toBe(
+      accepted.acceptedAt.toISOString(),
+    );
+    const hostEntry = updatedRes.body.roster.find(
       (p: { participantId: string }) => p.participantId === host.id,
     );
-    const guestEntry = updatedRes.body.find(
+    const guestEntry = updatedRes.body.roster.find(
       (p: { participantId: string }) => p.participantId === guest.id,
     );
     expect(hostEntry.status).toBe('SUBMITTED');
@@ -228,8 +238,10 @@ describe('E3-T06: Vote Status service & real-time status', () => {
 
     const res = await request(app).get(urlStatus(room.roomCode)).set(asBearer(host.token));
     expect(res.status).toBe(200);
+    expect(res.body.roundId).toBe(round.id);
+    expect(res.body.updatedAt).toBeDefined();
 
-    for (const entry of res.body) {
+    for (const entry of res.body.roster) {
       // Must only contain safe public fields
       const keys = Object.keys(entry);
       expect(keys.sort()).toEqual(['displayName', 'isHost', 'participantId', 'status'].sort());
@@ -255,6 +267,7 @@ describe('E3-T06: Vote Status service & real-time status', () => {
     const duration = Date.now() - start;
 
     expect(duration).toBeLessThan(2000); // < 2 s DoD requirement
+    expect(payload.roundId).toBe(round.id);
     expect(payload.roster).toBeDefined();
     expect(payload.roster).toHaveLength(2);
     expect(payload.updatedAt).toBeDefined();
