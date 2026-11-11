@@ -5,7 +5,7 @@ Two collections check the REST API of the backend. They are smoke and contract t
 | File                                         | Contract                                      | Folders                              |
 | -------------------------------------------- | --------------------------------------------- | ------------------------------------ |
 | `SwipEat_Epic1_API.postman_collection.json`  | [`api-contract.md`](../api-contract.md)       | 00–05, 07, 08 + manual 06            |
-| `SwipEat_Epic2_API.postman_collection.json`  | [`api-contract-epic2.md`](../api-contract-epic2.md) (v0.5.1, Spec v1.1) | 00–11 + manual 99 |
+| `SwipEat_Epic2_API.postman_collection.json`  | [`api-contract-epic2.md`](../api-contract-epic2.md) (v0.5.2, Spec v1.1) | 00–11 + manual 99 |
 
 Request names carry the requirement ids of Spec v1.1 and the id of the matching test case in the test plan (`TC_EP2_xx`), e.g. `(AC-06.8, VE-15; TC_EP2_92)`.
 

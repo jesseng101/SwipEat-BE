@@ -285,7 +285,7 @@ model Ballot {
   deck               MasterDeck     @relation(fields: [deckId], references: [id], onDelete: Cascade)
   deckVersion        Int            @default(1) @map("deck_version")
   superLikePlaceId   String?        @map("super_like_place_id") @db.VarChar(64)
-  superLikeDeckPlace DeckPlace?     @relation("BallotSuperLikeDeckPlace", fields: [deckId, superLikePlaceId], references: [deckId, placeId], onDelete: Cascade)
+  superLikeDeckPlace DeckPlace?     @relation("BallotSuperLikeDeckPlace", fields: [deckId, superLikePlaceId], references: [deckId, placeId], onDelete: Restrict)
   normalizedHash     String         @map("normalized_hash") @db.VarChar(64)
   submissionIdentity String?        @map("submission_identity") @db.VarChar(255)
   acceptedAt         DateTime       @default(now()) @map("accepted_at") @db.Timestamptz(3)
@@ -303,7 +303,7 @@ model BallotChoice {
   deckId    String         @map("deck_id") @db.Uuid
   placeId   String         @map("place_id") @db.VarChar(64)
   decision  BallotDecision
-  deckPlace DeckPlace      @relation(fields: [deckId, placeId], references: [deckId, placeId], onDelete: Cascade)
+  deckPlace DeckPlace      @relation(fields: [deckId, placeId], references: [deckId, placeId], onDelete: Restrict)
 
   @@unique([ballotId, placeId])
   @@index([deckId, placeId])

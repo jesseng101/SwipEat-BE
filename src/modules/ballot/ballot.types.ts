@@ -15,7 +15,7 @@ export interface CreateBallotInput {
   roundId: string;
   participantId: string;
   deckId: string;
-  deckVersion?: number;
+  deckVersion: number;
   superLikePlaceId?: string | null;
   normalizedHash: string;
   submissionIdentity?: string | null;

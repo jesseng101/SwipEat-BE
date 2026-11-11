@@ -1,12 +1,6 @@
 -- AlterTable: add version to master_decks
 ALTER TABLE "master_decks" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;
 
--- Ensure deck_places has no duplicate (deck_id, place_id) pairs before adding unique constraint
-DELETE FROM "deck_places" a USING "deck_places" b
-WHERE a."deck_place_id" > b."deck_place_id"
-  AND a."deck_id" = b."deck_id"
-  AND a."place_id" = b."place_id";
-
 -- CreateIndex
 CREATE UNIQUE INDEX "deck_places_deck_id_place_id_key" ON "deck_places"("deck_id", "place_id");
 
@@ -60,11 +54,11 @@ ALTER TABLE "ballots" ADD CONSTRAINT "ballots_participant_id_fkey" FOREIGN KEY (
 -- AddForeignKey
 ALTER TABLE "ballots" ADD CONSTRAINT "ballots_deck_id_fkey" FOREIGN KEY ("deck_id") REFERENCES "master_decks"("deck_id") ON DELETE CASCADE ON UPDATE CASCADE;
 
--- AddForeignKey (superLikePlaceId must belong to deck_places of the ballot deck)
-ALTER TABLE "ballots" ADD CONSTRAINT "ballots_deck_id_super_like_place_id_fkey" FOREIGN KEY ("deck_id", "super_like_place_id") REFERENCES "deck_places"("deck_id", "place_id") ON DELETE CASCADE ON UPDATE CASCADE;
+-- AddForeignKey (superLikePlaceId must belong to deck_places of the ballot deck; RESTRICT prevents deleting deck place out from under ballot)
+ALTER TABLE "ballots" ADD CONSTRAINT "ballots_deck_id_super_like_place_id_fkey" FOREIGN KEY ("deck_id", "super_like_place_id") REFERENCES "deck_places"("deck_id", "place_id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "ballot_choices" ADD CONSTRAINT "ballot_choices_ballot_id_fkey" FOREIGN KEY ("ballot_id") REFERENCES "ballots"("ballot_id") ON DELETE CASCADE ON UPDATE CASCADE;
 
--- AddForeignKey (choice placeId must belong to deck_places of the deck)
-ALTER TABLE "ballot_choices" ADD CONSTRAINT "ballot_choices_deck_id_place_id_fkey" FOREIGN KEY ("deck_id", "place_id") REFERENCES "deck_places"("deck_id", "place_id") ON DELETE CASCADE ON UPDATE CASCADE;
+-- AddForeignKey (choice placeId must belong to deck_places of the deck; RESTRICT prevents deleting deck place out from under accepted choice)
+ALTER TABLE "ballot_choices" ADD CONSTRAINT "ballot_choices_deck_id_place_id_fkey" FOREIGN KEY ("deck_id", "place_id") REFERENCES "deck_places"("deck_id", "place_id") ON DELETE RESTRICT ON UPDATE CASCADE;
