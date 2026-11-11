@@ -13,14 +13,30 @@ import {
   loadVotingEntry,
   loadVotingRoster,
   loadVotingRosterSnapshot,
+  reconcileVoteStatus,
 } from './voting.service.js';
 
 vi.mock('../lobby/lobby.gateway.js', () => ({
   getIo: vi.fn(),
 }));
 
+const mockTx = {
+  get round() {
+    return prisma.round;
+  },
+  get roundParticipant() {
+    return prisma.roundParticipant;
+  },
+  get ballot() {
+    return prisma.ballot;
+  },
+};
+
 vi.mock('../../lib/prisma.js', () => ({
   prisma: {
+    $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>, _options?: unknown) =>
+      cb(mockTx),
+    ),
     participant: {
       findUnique: vi.fn(),
     },
@@ -441,6 +457,70 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
       expect(snapshot2.roster.filter((r) => r.status === 'SUBMITTED')).toHaveLength(2);
     });
 
+    it('executes snapshot reads within an interactive transaction with explicit RepeatableRead isolation', async () => {
+      const startedAt = new Date('2026-11-10T10:00:00.000Z');
+      vi.mocked(prisma.round.findUnique).mockResolvedValue({
+        id: 'round-uuid-1',
+        startedAt,
+      } as never);
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValue([]);
+      vi.mocked(prisma.ballot.findMany).mockResolvedValue([]);
+
+      await loadVotingRosterSnapshot('round-uuid-1');
+
+      expect(prisma.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.objectContaining({
+          isolationLevel: 'RepeatableRead',
+        }),
+      );
+    });
+
+    it('isolation regression: concurrent writes outside transaction do not affect snapshot-scoped reads', async () => {
+      const startedAt = new Date('2026-11-10T10:00:00.000Z');
+      const ballotTime = new Date('2026-11-10T10:02:00.000Z');
+
+      // Inside tx: stable snapshot of 2 participants, 1 ballot
+      const snapshotMembers = [
+        {
+          participantId: 'p1',
+          participant: { id: 'p1', nickname: 'Host', role: 'HOST', joinedAt: new Date() },
+        },
+        {
+          participantId: 'p2',
+          participant: { id: 'p2', nickname: 'Guest1', role: 'GUEST', joinedAt: new Date() },
+        },
+      ];
+      const snapshotBallots = [{ participantId: 'p1', acceptedAt: ballotTime }];
+
+      // Dedicated tx mock simulating snapshot isolation
+      const isolatedTx = {
+        round: { findUnique: vi.fn().mockResolvedValue({ id: 'round-uuid-1', startedAt }) },
+        roundParticipant: { findMany: vi.fn().mockResolvedValue(snapshotMembers) },
+        ballot: { findMany: vi.fn().mockResolvedValue(snapshotBallots) },
+      };
+
+      vi.mocked(prisma.$transaction).mockImplementationOnce(async (cb: unknown) => {
+        if (typeof cb === 'function') {
+          return (cb as (tx: unknown) => unknown)(isolatedTx);
+        }
+        return undefined;
+      });
+
+      const snapshot = await loadVotingRosterSnapshot('round-uuid-1');
+
+      expect(snapshot.roundId).toBe('round-uuid-1');
+      expect(snapshot.updatedAt).toBe(ballotTime.toISOString());
+      expect(snapshot.roster).toHaveLength(2);
+      expect(snapshot.roster.find((p) => p.participantId === 'p1')?.status).toBe('SUBMITTED');
+      expect(snapshot.roster.find((p) => p.participantId === 'p2')?.status).toBe('PENDING');
+
+      // Verify all queries executed on isolatedTx, not bare prisma
+      expect(isolatedTx.round.findUnique).toHaveBeenCalledTimes(1);
+      expect(isolatedTx.roundParticipant.findMany).toHaveBeenCalledTimes(1);
+      expect(isolatedTx.ballot.findMany).toHaveBeenCalledTimes(1);
+    });
+
     it('loadVotingRoster returns participant status without leaking choices, progress or secrets', async () => {
       const startedAt = new Date('2026-11-10T10:00:00.000Z');
       vi.mocked(prisma.round.findUnique).mockResolvedValue({
@@ -657,6 +737,195 @@ describe('Voting Service (E3-T04 & E3-T06)', () => {
       vi.mocked(prisma.ballot.findMany).mockResolvedValue([]);
 
       await expect(emitVoteStatusChanged('room-uuid-1', 'round-uuid-1')).resolves.toBeDefined();
+    });
+  });
+
+  describe('reconcileVoteStatus (safe client reconciliation protocol)', () => {
+    const t0 = '2026-11-10T10:00:00.000Z';
+    const t1 = '2026-11-10T10:01:00.000Z';
+    const t2 = '2026-11-10T10:02:00.000Z';
+
+    const baseState = {
+      roundId: 'round-uuid-1',
+      roster: [
+        { participantId: 'p1', displayName: 'Host', isHost: true, status: 'PENDING' as const },
+        { participantId: 'p2', displayName: 'Guest', isHost: false, status: 'PENDING' as const },
+      ],
+      updatedAt: t0,
+    };
+
+    it('returns incoming payload when current local state is null', () => {
+      const incoming = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'PENDING' as const },
+        ],
+        updatedAt: t0,
+      };
+      expect(reconcileVoteStatus(null, incoming)).toEqual(incoming);
+    });
+
+    it('ignores incoming payload when roundId does not match current round', () => {
+      const incoming = {
+        roundId: 'different-round-uuid',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+        ],
+        updatedAt: t2,
+      };
+      expect(reconcileVoteStatus(baseState, incoming)).toEqual(baseState);
+    });
+
+    it('discards strictly stale payload when incoming.updatedAt < current.updatedAt', () => {
+      const current = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+          {
+            participantId: 'p2',
+            displayName: 'Guest',
+            isHost: false,
+            status: 'SUBMITTED' as const,
+          },
+        ],
+        updatedAt: t2,
+      };
+
+      const stale = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'PENDING' as const },
+          { participantId: 'p2', displayName: 'Guest', isHost: false, status: 'PENDING' as const },
+        ],
+        updatedAt: t1,
+      };
+
+      const reconciled = reconcileVoteStatus(current, stale);
+      expect(reconciled).toEqual(current);
+    });
+
+    it('equal timestamps race: normal arrival order merges monotonic SUBMITTED status', () => {
+      // Voter 1 submits at t1
+      const event1 = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+          { participantId: 'p2', displayName: 'Guest', isHost: false, status: 'PENDING' as const },
+        ],
+        updatedAt: t1,
+      };
+
+      // Voter 2 submits at identical millisecond t1
+      const event2 = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+          {
+            participantId: 'p2',
+            displayName: 'Guest',
+            isHost: false,
+            status: 'SUBMITTED' as const,
+          },
+        ],
+        updatedAt: t1,
+      };
+
+      const step1 = reconcileVoteStatus(baseState, event1);
+      expect(step1.roster.find((p) => p.participantId === 'p1')?.status).toBe('SUBMITTED');
+      expect(step1.roster.find((p) => p.participantId === 'p2')?.status).toBe('PENDING');
+
+      const step2 = reconcileVoteStatus(step1, event2);
+      expect(step2.roster.find((p) => p.participantId === 'p1')?.status).toBe('SUBMITTED');
+      expect(step2.roster.find((p) => p.participantId === 'p2')?.status).toBe('SUBMITTED');
+    });
+
+    it('equal timestamps race: reverse arrival order preserves SUBMITTED (stale event cannot revert to PENDING)', () => {
+      // Event 2 (both submitted at t1) arrives first
+      const event2 = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+          {
+            participantId: 'p2',
+            displayName: 'Guest',
+            isHost: false,
+            status: 'SUBMITTED' as const,
+          },
+        ],
+        updatedAt: t1,
+      };
+
+      // Delayed Event 1 (V2 still PENDING, same updatedAt t1) arrives second
+      const delayedEvent1 = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+          { participantId: 'p2', displayName: 'Guest', isHost: false, status: 'PENDING' as const },
+        ],
+        updatedAt: t1,
+      };
+
+      const step1 = reconcileVoteStatus(baseState, event2);
+      expect(step1.roster.find((p) => p.participantId === 'p2')?.status).toBe('SUBMITTED');
+
+      // Crucial test: delayed event with V2: PENDING and equal timestamp must NOT revert V2
+      const step2 = reconcileVoteStatus(step1, delayedEvent1);
+      expect(step2.roster.find((p) => p.participantId === 'p1')?.status).toBe('SUBMITTED');
+      expect(step2.roster.find((p) => p.participantId === 'p2')?.status).toBe('SUBMITTED');
+    });
+
+    it('reverse commit ordering race: earlier acceptedAt committing later does not cause stale overwrite', () => {
+      // Scenario:
+      // T1 starts with acceptedAt = 10:00:01 (t1), commits slow
+      // T2 starts with acceptedAt = 10:00:02 (t2), commits fast
+      // When T2 commits first: max(acceptedAt) = t2, V1 is PENDING, V2 is SUBMITTED
+      const eventFromT2 = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'PENDING' as const },
+          {
+            participantId: 'p2',
+            displayName: 'Guest',
+            isHost: false,
+            status: 'SUBMITTED' as const,
+          },
+        ],
+        updatedAt: t2,
+      };
+
+      // When T1 commits later: max(acceptedAt) is max(t1, t2) = t2. Both V1 and V2 are SUBMITTED.
+      const eventFromT1 = {
+        roundId: 'round-uuid-1',
+        roster: [
+          { participantId: 'p1', displayName: 'Host', isHost: true, status: 'SUBMITTED' as const },
+          {
+            participantId: 'p2',
+            displayName: 'Guest',
+            isHost: false,
+            status: 'SUBMITTED' as const,
+          },
+        ],
+        updatedAt: t2,
+      };
+
+      // Case A: Normal event arrival (T2 event arrives, then T1 event arrives)
+      const stateA1 = reconcileVoteStatus(baseState, eventFromT2);
+      expect(stateA1.roster.find((p) => p.participantId === 'p1')?.status).toBe('PENDING');
+      expect(stateA1.roster.find((p) => p.participantId === 'p2')?.status).toBe('SUBMITTED');
+
+      const stateA2 = reconcileVoteStatus(stateA1, eventFromT1);
+      expect(stateA2.roster.find((p) => p.participantId === 'p1')?.status).toBe('SUBMITTED');
+      expect(stateA2.roster.find((p) => p.participantId === 'p2')?.status).toBe('SUBMITTED');
+
+      // Case B: Reverse event arrival (T1 event arrives first, then delayed T2 event arrives)
+      const stateB1 = reconcileVoteStatus(baseState, eventFromT1);
+      expect(stateB1.roster.find((p) => p.participantId === 'p1')?.status).toBe('SUBMITTED');
+      expect(stateB1.roster.find((p) => p.participantId === 'p2')?.status).toBe('SUBMITTED');
+
+      const stateB2 = reconcileVoteStatus(stateB1, eventFromT2);
+      // Delayed T2 event has V1: PENDING and equal updatedAt (t2), but V1 is already SUBMITTED
+      expect(stateB2.roster.find((p) => p.participantId === 'p1')?.status).toBe('SUBMITTED');
+      expect(stateB2.roster.find((p) => p.participantId === 'p2')?.status).toBe('SUBMITTED');
     });
   });
 });

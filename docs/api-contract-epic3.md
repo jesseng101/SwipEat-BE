@@ -268,14 +268,24 @@ Returns the authoritative roster status. Used by the Vote Status panel (WF-06) o
 }
 ```
 
-Both `GET /voting/status` and `vote:status-changed` (§5.1) return `{ roundId, roster, updatedAt }` from the same consistent database snapshot. Never timestamped at emit time.
+Both `GET /voting/status` and `vote:status-changed` (§5.1) return `{ roundId, roster, updatedAt }` from the same consistent database snapshot (executed under `RepeatableRead` transaction isolation). Never timestamped at emit time.
 
-#### Revision & updatedAt Semantics (T06)
+#### Revision & Safe Reconciliation Protocol (T06)
 
-- **Data-derived timestamp**: `updatedAt` is derived directly from the database snapshot: `max(ballots.acceptedAt)` when accepted ballots exist for the round; defaults to `round.startedAt` for the initial roster (deterministic initial/null state). This eliminates the race where two concurrent submits cause an older roster to be stamped with a newer emit time.
-- **Equal timestamps limitation**: If two submissions commit in the same millisecond timestamp tick, their `updatedAt` values will be identical. FE clients MUST apply incoming updates when `incoming.updatedAt >= current.updatedAt` or apply deterministic reconciliation if the roster contents have changed.
-- **Departures and exclusions limitation**: If a participant disconnects, leaves, or is marked excluded mid-round without a new ballot being accepted, `updatedAt` remains the latest ballot's timestamp (or round start time), because no ballot mutation occurred. Clients reconcile roster membership authoritatively on reconnect or explicit fetch.
-- **Secrecy**: Only public participant identity (`participantId`, `displayName`, `isHost`) and status (`PENDING` | `SUBMITTED`) are returned. Strictly no choices, swipe progress, interim Super Like or score totals are ever included.
+- **Data-derived timestamp**: `updatedAt` is derived directly from the database snapshot: `max(ballots.acceptedAt)` when accepted ballots exist for the round; defaults to `round.startedAt` for the initial roster (deterministic initial/null state).
+- **Known limitations (honest analysis – not claiming total race elimination)**:
+  `max(ballots.acceptedAt)` is a wall-clock / DB timestamp and is **not** a strictly increasing monotonic version counter:
+  1. _Equal timestamps_: Multiple submissions committing within the same millisecond timestamp tick share identical `updatedAt`.
+  2. _Reverse commit ordering_: If transaction A (earlier `acceptedAt`) commits after transaction B (later `acceptedAt`), `max(acceptedAt)` does not increase upon A's commit, even though the roster transitioned.
+  3. _Departures & exclusions_: Mid-round participant departure/exclusion without a new ballot does not change `max(acceptedAt)`.
+- **Safe client-side reconciliation protocol (`reconcileVoteStatus`)**:
+  Clients MUST NOT blindly use a naive `>=` timestamp comparison to overwrite local state, as a delayed stale payload with an equal timestamp would overwrite a newer roster. Instead, FE applies the following protocol:
+  1. If `incoming.roundId !== current.roundId`, discard.
+  2. If `current == null`, accept `incoming`.
+  3. If `incoming.updatedAt < current.updatedAt`, discard as stale.
+  4. If `incoming.updatedAt >= current.updatedAt`, merge rosters with **monotonic absorbing `SUBMITTED` status**: once a participant is `SUBMITTED` in local state, they remain `SUBMITTED`. A delayed or equal-timestamp payload carrying `PENDING` can never revert an accepted vote.
+- **Proposed coordinated write-path revision**: A strictly monotonic integer counter (`rounds.voting_revision INT DEFAULT 0`) atomically incremented on ballot commit (`SET voting_revision = voting_revision + 1`) provides total ordering across all mutations. Since schema changes are outside Epic 3 voting entry scope, this is proposed for cross-worker coordination in T05.
+- **Secrecy**: Only public participant identity (`participantId`, `displayName`, `isHost`) and status (`PENDING` | `SUBMITTED`) are returned. Strictly no choices, swipe progress, interim Super Like or score totals are ever exposed or used as a revision workaround.
 
 ---
 

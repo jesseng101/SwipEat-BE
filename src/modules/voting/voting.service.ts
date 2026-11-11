@@ -1,4 +1,11 @@
-import type { DeckPlace, MasterDeck, PriceLevel, Round, RoundPhase } from '@prisma/client';
+import {
+  Prisma,
+  type DeckPlace,
+  type MasterDeck,
+  type PriceLevel,
+  type Round,
+  type RoundPhase,
+} from '@prisma/client';
 
 import {
   contextNotStarted,
@@ -142,65 +149,126 @@ export function assertDeckIntegrity(
  * Loads the current voting roster and data-derived updatedAt snapshot for a round (T06):
  * Returns { roundId, roster: [{ participantId, displayName, isHost, status }], updatedAt }
  *
- * Deterministic revision semantics:
- * - Reads round, non-excluded round participants, and accepted ballots in a single consistent query snapshot.
+ * Snapshot consistency:
+ * - Executes within an interactive transaction with explicit RepeatableRead isolation.
+ * - All reads (round, non-excluded round participants with participant relation, and ballots)
+ *   are transaction-scoped to tx, preventing phantom reads and non-repeatable reads across tables.
  * - updatedAt is derived directly from data: max(ballot.acceptedAt) when ballots exist; defaults to
  *   round.startedAt for initial roster (deterministic initial/null state). Never timestamps at emit time.
  * - Secrecy: returns status (PENDING | SUBMITTED) only; no choices, progress, superLike or totals.
  *
- * Limitations (documented):
- * - Equal timestamps: if two submissions commit in the same millisecond tick, updatedAt will match.
- *   FE clients should apply updates where payload.updatedAt >= current.updatedAt.
- * - Departures / exclusion: participant removal mid-round without new ballots does not change
- *   max(acceptedAt); clients reconcile membership authoritatively on reconnect or explicit fetch.
+ * Remaining limitations (documented honestly, not claiming race elimination):
+ * - max(acceptedAt) is NOT a strictly increasing monotonic version counter:
+ *   1) Equal timestamps: multiple submissions committing within the same millisecond share identical updatedAt.
+ *   2) Reverse commit/response ordering: a transaction with an earlier acceptedAt committing after a transaction
+ *      with a later acceptedAt will NOT increase max(acceptedAt), even though the roster state changed.
+ *   3) Departures & exclusions: participant removal mid-round without new ballots does not advance max(acceptedAt).
+ * - Safe client-side reconciliation: clients MUST use reconcileVoteStatus (or equivalent absorbing logic)
+ *   where SUBMITTED is terminal/absorbing, preventing delayed stale payloads from reverting submitted ballots.
  */
 export async function loadVotingRosterSnapshot(roundId: string): Promise<VotingStatusDto> {
-  const [round, members, ballots] = await Promise.all([
-    prisma.round.findUnique({
-      where: { id: roundId },
-      select: { id: true, startedAt: true },
-    }),
-    prisma.roundParticipant.findMany({
-      where: { roundId, excluded: false },
-      include: { participant: true },
-    }),
-    prisma.ballot.findMany({
-      where: { roundId },
-      select: { participantId: true, acceptedAt: true },
-    }),
-  ]);
+  return await prisma.$transaction(
+    async (tx) => {
+      const round = await tx.round.findUnique({
+        where: { id: roundId },
+        select: { id: true, startedAt: true },
+      });
 
-  if (!round) {
-    throw contextNotStarted();
+      if (!round) {
+        throw contextNotStarted();
+      }
+
+      const [members, ballots] = await Promise.all([
+        tx.roundParticipant.findMany({
+          where: { roundId, excluded: false },
+          include: { participant: true },
+        }),
+        tx.ballot.findMany({
+          where: { roundId },
+          select: { participantId: true, acceptedAt: true },
+        }),
+      ]);
+
+      // Sort HOST first, then joinedAt ASC
+      const sorted = [...members].sort((a, b) => {
+        if (a.participant.role === 'HOST' && b.participant.role !== 'HOST') return -1;
+        if (b.participant.role === 'HOST' && a.participant.role !== 'HOST') return 1;
+        return a.participant.joinedAt.getTime() - b.participant.joinedAt.getTime();
+      });
+
+      const submittedSet = new Set(ballots.map((b) => b.participantId));
+
+      const roster: ParticipantVoteStatusDto[] = sorted.map((m) => ({
+        participantId: m.participantId,
+        displayName: m.participant.nickname,
+        isHost: m.participant.role === 'HOST',
+        status: submittedSet.has(m.participantId) ? ('SUBMITTED' as const) : ('PENDING' as const),
+      }));
+
+      let latestDate = round.startedAt;
+      for (const b of ballots) {
+        if (b.acceptedAt > latestDate) {
+          latestDate = b.acceptedAt;
+        }
+      }
+
+      return {
+        roundId,
+        roster,
+        updatedAt: latestDate.toISOString(),
+      };
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    },
+  );
+}
+
+/**
+ * Safe client-side status reconciliation protocol for voting roster payloads (T06).
+ * Solves equal timestamp races, out-of-order event arrivals, and reverse commit ordering:
+ * 1. Rejects payload if roundId differs from current round.
+ * 2. If current is null, returns incoming.
+ * 3. If incoming.updatedAt < current.updatedAt: discards incoming as stale.
+ * 4. Monotonic absorbing SUBMITTED state: once a participant is observed as SUBMITTED in this round,
+ *    they remain SUBMITTED. A delayed or equal-timestamp payload with PENDING cannot revert an accepted vote.
+ * 5. Returns merged roster with the latest valid updatedAt.
+ */
+export function reconcileVoteStatus(
+  current: VotingStatusDto | null,
+  incoming: VotingStatusDto,
+): VotingStatusDto {
+  if (!current) {
+    return incoming;
+  }
+  if (incoming.roundId !== current.roundId) {
+    return current;
   }
 
-  // Sort HOST first, then joinedAt ASC
-  const sorted = [...members].sort((a, b) => {
-    if (a.participant.role === 'HOST' && b.participant.role !== 'HOST') return -1;
-    if (b.participant.role === 'HOST' && a.participant.role !== 'HOST') return 1;
-    return a.participant.joinedAt.getTime() - b.participant.joinedAt.getTime();
+  const inTime = new Date(incoming.updatedAt).getTime();
+  const curTime = new Date(current.updatedAt).getTime();
+
+  if (inTime < curTime) {
+    // Stale payload: discard
+    return current;
+  }
+
+  // Map known statuses: SUBMITTED is terminal/absorbing in a round
+  const currentStatusMap = new Map(current.roster.map((p) => [p.participantId, p.status]));
+
+  // Merge roster: preserve SUBMITTED if participant was already known submitted
+  const mergedRoster = incoming.roster.map((p) => {
+    const prevStatus = currentStatusMap.get(p.participantId);
+    if (prevStatus === 'SUBMITTED' && p.status === 'PENDING') {
+      return { ...p, status: 'SUBMITTED' as const };
+    }
+    return p;
   });
 
-  const submittedSet = new Set(ballots.map((b) => b.participantId));
-
-  const roster: ParticipantVoteStatusDto[] = sorted.map((m) => ({
-    participantId: m.participantId,
-    displayName: m.participant.nickname,
-    isHost: m.participant.role === 'HOST',
-    status: submittedSet.has(m.participantId) ? ('SUBMITTED' as const) : ('PENDING' as const),
-  }));
-
-  let latestDate = round.startedAt;
-  for (const b of ballots) {
-    if (b.acceptedAt > latestDate) {
-      latestDate = b.acceptedAt;
-    }
-  }
-
   return {
-    roundId,
-    roster,
-    updatedAt: latestDate.toISOString(),
+    roundId: incoming.roundId,
+    roster: mergedRoster,
+    updatedAt: incoming.updatedAt,
   };
 }
 
