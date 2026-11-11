@@ -4,6 +4,8 @@ import {
   type AuthenticatedVotingRequest,
   requireCurrentRoundParticipant,
 } from './voting.middleware.js';
+import { loadMyBallot, submitBallot } from './ballot.submit.js';
+import { validateSubmitBallotBody } from './ballot.validation.js';
 import { loadVotingEntry, loadVotingRosterSnapshot } from './voting.service.js';
 
 export const votingRouter = Router();
@@ -40,6 +42,39 @@ votingRouter.get(
       const { round } = (req as AuthenticatedVotingRequest).votingContext!;
       const status = await loadVotingRosterSnapshot(round.id);
       res.status(200).json(status);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/**
+ * T05: POST /rooms/:roomCode/voting/ballot
+ * Submits the complete immutable ballot. participantId always comes from the token (TD-1).
+ */
+votingRouter.post(
+  '/rooms/:roomCode/voting/ballot',
+  requireCurrentRoundParticipant,
+  async (req, res, next) => {
+    try {
+      const ctx = (req as AuthenticatedVotingRequest).votingContext!;
+      const input = validateSubmitBallotBody(req.body);
+      const result = await submitBallot(ctx, input);
+      res.status(result.httpStatus).json(result.body);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/** T05: GET /rooms/:roomCode/voting/ballot/me - the caller's own submission status. */
+votingRouter.get(
+  '/rooms/:roomCode/voting/ballot/me',
+  requireCurrentRoundParticipant,
+  async (req, res, next) => {
+    try {
+      const ctx = (req as AuthenticatedVotingRequest).votingContext!;
+      res.status(200).json(await loadMyBallot(ctx));
     } catch (err) {
       next(err);
     }

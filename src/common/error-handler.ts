@@ -43,6 +43,7 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
         code: err.code,
         message: err.message,
         ...(err.details && { details: err.details }),
+        ...err.extra,
       },
     });
     return;

@@ -289,9 +289,9 @@ Both `GET /voting/status` and `vote:status-changed` (§5.1) return `{ roundId, r
 
 ---
 
-### 4.3. POST `/rooms/:roomCode/voting/ballot` – Submit Ballot (🚧 Planned – T05; UC-04, US-08, FR-21…FR-25, FR-28)
+### 4.3. POST `/rooms/:roomCode/voting/ballot` – Submit Ballot (✅ T05; UC-04, US-08, FR-21…FR-25, FR-28)
 
-> **Notice**: This endpoint is planned for **T05** and is **not** implemented on this branch. It is documented here to define the contract and lock down the request and response shapes. Do not implement unrelated POST endpoints.
+> **Notice**: Implemented in **T05** (`src/modules/voting/ballot.submit.ts`). `ALREADY_SUBMITTED_CONFLICT` returns `acceptedBallot` as a sibling of `details` inside `error`. The BA tally policy for departed voters (TD-5) is still pending.
 
 Submits the complete, immutable ballot. FE calls it **only** from Confirm Submit in the mandatory dialog (BR-28, FR-22, D-13); opening the dialog or Cancel sends nothing.
 
