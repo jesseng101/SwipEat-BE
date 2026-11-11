@@ -2,7 +2,7 @@
 
 |              |                                                                                                                  |
 | ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.2.2 – 7 Oct 2026                                                                                              |
+| **Version**  | v0.2.3 – 7 Oct 2026                                                                                              |
 | **Owner**    | Nguyễn Anh Thy (Tech Lead)                                                                                       |
 | **Scope**    | EPIC 1 – Room creation, Guest onboarding, Lobby & real-time sync                                                 |
 | **Based on** | Epic 1 Requirement Specification (BR-01…BR-12, FR-01…FR-16), BA decisions of 29 Sep 2026, `prisma/schema.prisma` |
@@ -10,6 +10,8 @@
 This document is the agreement between Frontend, Backend and QA. FE mocks against it, QA writes expected results from it, BE implements it.
 
 **Rule:** a PR that changes a request/response shape, an error code or a socket event must update this file in the same PR and tell the FE.
+
+**EPIC 2** (context collection, criteria, Master Deck) is in [`api-contract-epic2.md`](api-contract-epic2.md); it builds on the conventions, errors and socket handshake defined here.
 
 ### Implementation status
 
@@ -331,7 +333,7 @@ Calling it again with a removed token returns `401 INVALID_SESSION` – FE treat
 
 ## 7. Socket.IO
 
-### 7.1 Connecting 🚧 [H3, PR #7]
+### 7.1 Connecting ✅ [H3]
 
 ```ts
 const socket = io(API_URL, { auth: { token: participantToken } });
@@ -344,16 +346,16 @@ Handshake:
 3. Unexpected failure → `connect_error` `INTERNAL_ERROR` (fixed message).
 4. Success → the socket joins channel **`room:<roomId>`** (FR-14: events never cross rooms) and receives `lobby:state` `SNAPSHOT` – to this socket only.
 
-Planned on top of this:
+Also on connect:
 
-- ⏳ [H6] If the participant was in `GRACE_PERIOD`: cancel the timer, set `CONNECTED`, broadcast `PARTICIPANT_RECONNECTED` – same row, same role (a Host coming back is still Host).
-- ⏳ [H4] **Several tabs = one participant.** All tabs share the token; opening or closing one tab while another stays open changes nothing and broadcasts nothing.
+- ✅ [H6] If the participant was in `GRACE_PERIOD`: cancel the timer, set `CONNECTED`, broadcast `PARTICIPANT_RECONNECTED` – same row, same role (a Host coming back is still Host).
+- ✅ [H4] **Several tabs = one participant.** All tabs share the token; opening or closing one tab while another stays open changes nothing and broadcasts nothing.
 
 ### 7.2 Server → client events
 
 | Event           | Payload              | Sent to                         | When / FE behaviour                                                                                                                                         | Status   |
 | --------------- | -------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `lobby:state`   | `LobbyStateDto`      | connecting socket               | `SNAPSHOT` right after connecting                                                                                                                           | 🚧 H3    |
+| `lobby:state`   | `LobbyStateDto`      | connecting socket               | `SNAPSHOT` right after connecting                                                                                                                           | ✅ H3    |
 | `lobby:state`   | `LobbyStateDto`      | whole room                      | Every membership change: join, leave, disconnect, reconnect, timeout, host change. FE replaces its store with the payload                                   | ✅ H3–H6 |
 | `session:ended` | `{ reason: "LEFT" }` | every socket of one participant | That participant left (maybe from another tab). FE clears the session and goes Home                                                                         | ✅ H4/H5 |
 | `room:closed`   | `{ roomCode }`       | whole room                      | Room closed. FE shows "This room has been closed" with a Back to Home button                                                                                | ✅ H5/H7 |
@@ -365,7 +367,7 @@ Planned on top of this:
 
 | Event        | Payload | Ack                                             | Purpose                                                                                        | Status |
 | ------------ | ------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------ |
-| `lobby:sync` | `{}`    | `(res: LobbyStateDto \| ErrorResponse) => void` | Force a resync (after reconnect, or when the tab was hidden). Safe to send right on `connect`. | 🚧 H3  |
+| `lobby:sync` | `{}`    | `(res: LobbyStateDto \| ErrorResponse) => void` | Force a resync (after reconnect, or when the tab was hidden). Safe to send right on `connect`. | ✅ H3  |
 
 ```ts
 /** Same shape as every REST error (§5). */
@@ -461,3 +463,4 @@ REST calls and the handshake check `expiresAt` themselves, so correctness never 
 | 0.2     | 2026-10-01 | Aligned with the BA decisions of 29 Sep and the code on `dev`: grace period 60 s; room code A–Z0–9; share link `/join/<code>` (no share token, single preview endpoint `GET /rooms/:roomCode`); `CLOSED` status + `ROOM_CLOSED`; `NEW_HOST_REQUIRED`, `INVALID_NEW_HOST`, `NOT_FOUND`, `413` for large bodies; `details[].rule` ids; Host transfer rules; several tabs = one participant (`session:ended` replaces `session:replaced`); `room:closed`; expiry job every minute + 7-day cleanup; health endpoint; `newHostParticipantId` in `lastEvent`; implementation status marks. |
 | 0.2.1   | 2026-10-07 | `lobby:sync` ack: on an unexpected failure it receives the §5 error shape (`INTERNAL_ERROR`) instead of a `LobbyStateDto` (§5, §7.3).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | 0.2.2   | 2026-10-07 | Nickname: enclosing marks and variation selectors are rejected (`charset`), so keycap/circled emoji such as `1️⃣` fail like other emoji (§3.1). Matches the FE rule.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 0.2.3   | 2026-10-07 | Status marks: everything in §6–§7 is merged into `dev` (✅), including §7.1 connect/reconnect/multi-tab and `lobby:sync`. No shape changes.                                                                                                                                                                                                                                                                                                                                                                                                                                          |

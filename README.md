@@ -63,6 +63,7 @@ The server refuses to start and lists the problem if a variable is missing or in
 | `npm run db:up` / `npm run db:down` | Start / stop Postgres + Adminer. Data is kept in a Docker volume     |
 | `npm run db:migrate`                | Create and apply a migration in development (`prisma migrate dev`)   |
 | `npm run db:deploy`                 | Apply existing migrations only (`prisma migrate deploy`, used by CI) |
+| `npm run db:seed`                   | Load the demo place catalog into `places` (safe to run repeatedly)   |
 
 Before opening a PR run `npm run lint && npm run build && npm test` – CI runs the same steps (install → lint → build → test) on every PR into `dev` and `main`.
 
@@ -73,16 +74,26 @@ src/
   app.ts          Express app without listen() – tests import it directly
   server.ts       HTTP server + listen(); Socket.IO attaches to this server
   config/         Environment validation and domain constants
-  modules/        One folder per feature (health, room, session, lobby, …)
+  modules/        One folder per feature (health, room, lobby, context, deck, place). The room expiry job lives in modules/lobby
   common/         Shared middleware and error handling
   lib/            Shared helpers (Prisma client, crypto, …)
-  jobs/           Scheduled jobs (room expiry)
 prisma/           Database schema and migrations
 tests/            HTTP-level tests with Supertest
 docs/             API contract shared with the frontend
 ```
 
 Unit tests for a module sit next to it as `*.test.ts`.
+
+## Deploying (Render or any host)
+
+`npm start` only runs the compiled server: it does **not** apply migrations or load data. On a new database, run once (and again after every schema change), from the service shell, a pre-deploy command or a one-off job, with `DATABASE_URL` pointing at that database:
+
+```bash
+npm run db:deploy   # create / update tables
+npm run db:seed     # load the demo places
+```
+
+Without the seed the `places` table is empty and `POST /rooms/:roomCode/deck/generate` answers `422 NO_MATCHING_PLACES`. The seed uses invented dietary and allergen tags: use it for demo, dev and QA only (see `docs/place-data-decision.md`). The service must deploy the `dev` (or `main`) branch and set `FRONTEND_URL` to the real frontend origin.
 
 ## Conventions
 

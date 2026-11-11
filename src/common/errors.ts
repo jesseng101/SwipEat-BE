@@ -19,7 +19,20 @@ export type ErrorCode =
   | 'INVALID_NEW_HOST'
   | 'RATE_LIMITED'
   | 'INTERNAL_ERROR'
-  | 'ROOM_CODE_UNAVAILABLE';
+  | 'ROOM_CODE_UNAVAILABLE'
+  | 'NOT_HOST'
+  | 'NOT_IN_CURRENT_ROUND'
+  | 'DECK_NOT_FOUND'
+  | 'CONTEXT_NOT_STARTED'
+  | 'NOT_ENOUGH_PARTICIPANTS'
+  | 'NOT_ENOUGH_SUBMISSIONS'
+  | 'CONFIRMATION_REQUIRED'
+  | 'DECK_ALREADY_FINALIZED'
+  | 'CRITERIA_LOCKED'
+  | 'CRITERIA_UNCHANGED'
+  | 'GENERATION_IN_PROGRESS'
+  | 'NO_MATCHING_PLACES'
+  | 'GENERATION_FAILED';
 
 export interface ErrorDetail {
   field: string;
@@ -84,3 +97,34 @@ export const roomCodeUnavailable = () =>
     503,
     'Could not create a room right now. Please try again.',
   );
+
+// EPIC 2 (API contract Epic 2 section 5)
+export const notHost = () => new AppError('NOT_HOST', 403, 'Only the host can do this.');
+export const notInCurrentRound = () =>
+  new AppError('NOT_IN_CURRENT_ROUND', 403, 'You are not part of the current round.');
+export const deckNotFound = () =>
+  new AppError('DECK_NOT_FOUND', 404, 'No deck has been generated yet.');
+export const contextNotStarted = () =>
+  new AppError('CONTEXT_NOT_STARTED', 409, 'No round is active in this room.');
+export const notEnoughParticipants = () =>
+  new AppError('NOT_ENOUGH_PARTICIPANTS', 409, 'At least 3 participants are needed in the round.');
+export const notEnoughSubmissions = () =>
+  new AppError('NOT_ENOUGH_SUBMISSIONS', 409, 'At least 3 participants must submit first.');
+export const confirmationRequired = () =>
+  new AppError(
+    'CONFIRMATION_REQUIRED',
+    409,
+    'Some participants have not submitted. Confirm to continue without them.',
+  );
+export const deckAlreadyFinalized = () =>
+  new AppError('DECK_ALREADY_FINALIZED', 409, 'This round already has a deck.');
+export const criteriaLocked = () =>
+  new AppError('CRITERIA_LOCKED', 409, 'Criteria cannot change right now.');
+export const criteriaUnchanged = () =>
+  new AppError('CRITERIA_UNCHANGED', 409, 'Change the criteria before generating again.');
+export const generationInProgress = () =>
+  new AppError('GENERATION_IN_PROGRESS', 409, 'The deck is already being generated.');
+export const noMatchingPlaces = () =>
+  new AppError('NO_MATCHING_PLACES', 422, 'No place matches everyone in the group.');
+export const generationFailed = () =>
+  new AppError('GENERATION_FAILED', 503, 'Could not generate the deck. Please try again.');
