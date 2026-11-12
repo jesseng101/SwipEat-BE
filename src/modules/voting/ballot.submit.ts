@@ -36,6 +36,16 @@ function toDto(ballot: BallotWithChoices, rankByPlace: Map<string, number>): Acc
   };
 }
 
+const PARTICIPANT_FK = 'ballots_participant_id_fkey';
+
+/** True only for a P2003 raised by the participant foreign key of `ballots`. */
+export function isParticipantForeignKeyViolation(err: unknown): boolean {
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2003') return false;
+  const meta = err.meta as { constraint?: unknown; field_name?: unknown } | undefined;
+  const name = meta?.constraint ?? meta?.field_name;
+  return typeof name === 'string' && name.includes(PARTICIPANT_FK);
+}
+
 /** Content rules (contract 4.3.3 step 4). Returns one entry per problem; empty = valid. */
 export function findBallotContentProblems(
   input: SubmitBallotInput,
@@ -149,8 +159,10 @@ export async function submitBallot(
         const winner = await findAcceptedBallot(round.id, participant.id);
         if (winner) return resolveExisting(winner);
       }
-      if (err.code === 'P2003') {
+      if (isParticipantForeignKeyViolation(err)) {
         // The participant row vanished (left the room) between the guard and the insert.
+        // Any other FK violation (round, deck, deck place) is a server-side data problem and
+        // falls through to a 500, so the client never clears a valid session for it.
         throw invalidSession();
       }
     }

@@ -1,7 +1,8 @@
+import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 
 import { AppError } from '../../common/errors.js';
-import { findBallotContentProblems } from './ballot.submit.js';
+import { findBallotContentProblems, isParticipantForeignKeyViolation } from './ballot.submit.js';
 import { validateSubmitBallotBody, type SubmitBallotInput } from './ballot.validation.js';
 
 const UUID_A = '5e1d7c3a-0b2f-4c8e-9d61-0123456789ab';
@@ -169,5 +170,37 @@ describe('findBallotContentProblems', () => {
 
   it('treats a whitespace-only Super Like as no Super Like', () => {
     expect(findBallotContentProblems(input({ superLikePlaceId: '   ' }), deck)).toEqual([]);
+  });
+});
+
+describe('isParticipantForeignKeyViolation', () => {
+  const p2003 = (meta: Record<string, unknown> | undefined, code = 'P2003') =>
+    new Prisma.PrismaClientKnownRequestError('fk', { code, clientVersion: 'test', meta });
+
+  it('is true only for the participant foreign key', () => {
+    expect(
+      isParticipantForeignKeyViolation(p2003({ constraint: 'ballots_participant_id_fkey' })),
+    ).toBe(true);
+    expect(
+      isParticipantForeignKeyViolation(
+        p2003({ field_name: 'ballots_participant_id_fkey (index)' }),
+      ),
+    ).toBe(true);
+  });
+
+  it('is false for other foreign keys, other codes, missing meta and non-Prisma errors', () => {
+    expect(isParticipantForeignKeyViolation(p2003({ constraint: 'ballots_round_id_fkey' }))).toBe(
+      false,
+    );
+    expect(isParticipantForeignKeyViolation(p2003({ constraint: 'ballots_deck_id_fkey' }))).toBe(
+      false,
+    );
+    expect(isParticipantForeignKeyViolation(p2003(undefined))).toBe(false);
+    expect(
+      isParticipantForeignKeyViolation(
+        p2003({ constraint: 'ballots_participant_id_fkey' }, 'P2002'),
+      ),
+    ).toBe(false);
+    expect(isParticipantForeignKeyViolation(new Error('x'))).toBe(false);
   });
 });

@@ -494,3 +494,30 @@ describe('POST /voting/ballot: events and privacy', () => {
     for (const p of f.deck.places) expect(logged).not.toContain(p.placeId);
   });
 });
+
+describe('POST /voting/ballot: foreign key failures', () => {
+  it('a participant that vanished before the insert is INVALID_SESSION and nothing is stored', async () => {
+    const { submitBallot } = await import('../src/modules/voting/ballot.submit.js');
+    const f = await createTrackedLockedDeck({ cardCount: 12 });
+    const input = {
+      ...bodyFor(f),
+      superLikePlaceId: null,
+      submissionIdentity: null,
+    } as Parameters<typeof submitBallot>[1];
+    const ctx = (participantId: string, roundId = f.round.id) =>
+      ({
+        room: f.room,
+        round: { ...f.round, id: roundId },
+        participant: { id: participantId },
+        roundParticipant: {},
+      }) as unknown as Parameters<typeof submitBallot>[0];
+
+    const ghost = '22222222-2222-4222-8222-222222222222';
+    await expect(submitBallot(ctx(ghost), input)).rejects.toMatchObject({
+      code: 'INVALID_SESSION',
+      httpStatus: 401,
+    });
+
+    expect(await countBallots(f.round.id)).toBe(0);
+  });
+});
