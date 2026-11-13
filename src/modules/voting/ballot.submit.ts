@@ -5,6 +5,8 @@ import {
   deckMismatch,
   invalidBallot,
   invalidSession,
+  notRoundParticipant,
+  roundNotReady,
   type ErrorDetail,
 } from '../../common/errors.js';
 import { prisma } from '../../lib/prisma.js';
@@ -13,7 +15,8 @@ import { createAcceptedBallot, findAcceptedBallot } from '../ballot/ballot.repos
 import type { BallotWithChoices } from '../ballot/ballot.types.js';
 import type { SubmitBallotInput } from './ballot.validation.js';
 import { emitVoteStatusChanged } from './voting.events.js';
-import { assertDeckIntegrity } from './voting.service.js';
+import { assertRoomAvailable } from '../room/room.availability.js';
+import { ALLOWED_VOTING_PHASES, assertDeckIntegrity } from './voting.service.js';
 import type {
   AcceptedBallotDto,
   MyBallotDto,
@@ -34,6 +37,33 @@ function toDto(ballot: BallotWithChoices, rankByPlace: Map<string, number>): Acc
     superLikePlaceId: ballot.superLikePlaceId,
     acceptedAt: ballot.acceptedAt.toISOString(),
   };
+}
+
+/**
+ * Termination/eligibility re-check inside the insert transaction (BR-18, FR-34, VE-02). The room
+ * row lock is the same one Leave, Close, Join and the Epic 2 writes take, so a leave or close
+ * that commits first is seen here and one that comes later waits for this commit. The accepted
+ * ballot is then never written for a closed/expired room, a round that left DECK_READY, or a
+ * participant who is gone or excluded.
+ */
+export async function assertBallotWriteAllowed(
+  tx: Prisma.TransactionClient,
+  roomId: string,
+  roundId: string,
+  participantId: string,
+  now: Date = new Date(),
+): Promise<void> {
+  await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${roomId}::uuid FOR UPDATE`;
+  assertRoomAvailable(await tx.room.findUnique({ where: { id: roomId } }), now);
+
+  const round = await tx.round.findUnique({ where: { id: roundId } });
+  if (!round || !ALLOWED_VOTING_PHASES.includes(round.phase)) throw roundNotReady();
+
+  if (!(await tx.participant.findUnique({ where: { id: participantId } }))) throw invalidSession();
+  const member = await tx.roundParticipant.findUnique({
+    where: { roundId_participantId: { roundId, participantId } },
+  });
+  if (!member || member.excluded) throw notRoundParticipant();
 }
 
 const PARTICIPANT_FK = 'ballots_participant_id_fkey';
@@ -137,8 +167,9 @@ export async function submitBallot(
 
   let created: BallotWithChoices;
   try {
-    created = await prisma.$transaction((tx) =>
-      createAcceptedBallot(
+    created = await prisma.$transaction(async (tx) => {
+      await assertBallotWriteAllowed(tx, room.id, round.id, participant.id);
+      return createAcceptedBallot(
         {
           roundId: round.id,
           participantId: participant.id,
@@ -150,8 +181,8 @@ export async function submitBallot(
           choices: input.choices,
         },
         tx,
-      ),
-    );
+      );
+    });
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError) {
       if (err.code === 'P2002') {

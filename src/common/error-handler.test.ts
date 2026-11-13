@@ -19,20 +19,20 @@ function run(err: unknown) {
 describe('errorHandler extra members', () => {
   it('adds extra members to the error object', () => {
     const { status, body } = run(
-      new AppError('X', 409, 'msg', [{ field: 'f', rule: 'r' }], { acceptedBallot: { id: 1 } }),
+      new AppError('DECK_MISMATCH', 409, 'msg', [{ field: 'f', rule: 'r' }], { acceptedBallot: { id: 1 } }),
     );
     expect(status).toHaveBeenCalledWith(409);
-    expect(body.error).toMatchObject({ code: 'X', message: 'msg', acceptedBallot: { id: 1 } });
+    expect(body.error).toMatchObject({ code: 'DECK_MISMATCH', message: 'msg', acceptedBallot: { id: 1 } });
   });
 
   it('never lets extra members override code, message or details', () => {
     const { body } = run(
-      new AppError('X', 409, 'msg', [{ field: 'f', rule: 'r' }], {
+      new AppError('DECK_MISMATCH', 409, 'msg', [{ field: 'f', rule: 'r' }], {
         code: 'EVIL',
         message: 'evil',
         details: [],
       }),
     );
-    expect(body.error).toEqual({ code: 'X', message: 'msg', details: [{ field: 'f', rule: 'r' }] });
+    expect(body.error).toEqual({ code: 'DECK_MISMATCH', message: 'msg', details: [{ field: 'f', rule: 'r' }] });
   });
 });
