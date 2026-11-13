@@ -40,6 +40,8 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
   if (err instanceof AppError) {
     res.status(err.httpStatus).json({
       error: {
+        // Extra members first, so they can never override the standard fields.
+        ...err.extra,
         code: err.code,
         message: err.message,
         ...(err.details && { details: err.details }),

@@ -48,3 +48,29 @@ export interface VotingStatusDto {
 }
 
 export type VoteStatusChangedPayload = VotingStatusDto;
+
+export interface AcceptedBallotDto {
+  ballotId: string;
+  roundId: string;
+  deckId: string;
+  deckVersion: number;
+  choices: Array<{ placeId: string; decision: 'LIKE' | 'PASS' }>;
+  superLikePlaceId: string | null;
+  acceptedAt: string;
+}
+
+export interface SubmitBallotResult {
+  /** 201 for ACCEPTED, 200 for ALREADY_ACCEPTED. */
+  httpStatus: 200 | 201;
+  body: {
+    outcome: 'ACCEPTED' | 'ALREADY_ACCEPTED';
+    myStatus: 'SUBMITTED';
+    ballot: AcceptedBallotDto;
+  };
+}
+
+export interface MyBallotDto {
+  roundId: string;
+  myStatus: VotingParticipantStatus;
+  ballot: AcceptedBallotDto | null;
+}

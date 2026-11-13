@@ -2,14 +2,14 @@
 
 |              |                                                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.2.1 – 11 Nov 2026                                                                                                                                          |
+| **Version**  | v0.2.2 – 12 Nov 2026                                                                                                                                          |
 | **Scope**    | EPIC 3 – Locked Deck Delivery, Voting Entry, Ballot Submission & Status Recovery, Roster Vote Status, Real-time Status / Terminal Events                      |
 | **Based on** | Epic 3 Requirement Specification **v1.2** (Final – BA Approved, 03 Nov 2026; file `SwipEat_Epic_3_Requirement_Specification_v2.docx`)                         |
 | **Extends**  | [`api-contract-epic2.md`](api-contract-epic2.md) and [`api-contract.md`](api-contract.md) – conventions, Bearer auth, room availability, error response shape |
 
 Same rules as the EPIC 1 & EPIC 2 contracts: FE mocks against it, QA writes expected test cases from it, BE implements it. Any change to a request/response shape, error code, or socket event must update this contract in the same PR.
 
-Legend: ✅ implemented on `feature/epic3-voting-entry-status` · 🚧 contract only, not implemented yet.
+Legend: ✅ implemented (§4.1, §4.2 on `dev`; §4.3, §4.4 in PR #39) · 🚧 contract only, not implemented yet.
 
 ---
 
@@ -163,8 +163,8 @@ One shared guard (`requireVotingParticipant`, T04) – the same order everywhere
 | --- | --------------------------------------- | ------------------------------ | ------ |
 | 4.1 | `GET /rooms/:roomCode/voting`           | `DECK_READY`                   | ✅     |
 | 4.2 | `GET /rooms/:roomCode/voting/status`    | `DECK_READY` (+ EPIC 4 phases) | ✅     |
-| 4.3 | `POST /rooms/:roomCode/voting/ballot`   | `DECK_READY`                   | 🚧 T05 |
-| 4.4 | `GET /rooms/:roomCode/voting/ballot/me` | `DECK_READY` (+ EPIC 4 phases) | 🚧 T05 |
+| 4.3 | `POST /rooms/:roomCode/voting/ballot`   | `DECK_READY`                   | ✅     |
+| 4.4 | `GET /rooms/:roomCode/voting/ballot/me` | `DECK_READY` (+ EPIC 4 phases) | ✅     |
 
 "EPIC 4 phases" = agreement on post-`DECK_READY` Epic 4 phases (e.g. tallying / results) is pending between teams. Until formal agreement, allowed phases are locked to `DECK_READY` only (`ALLOWED_VOTING_PHASES = ['DECK_READY']`). Both `assertDeckIntegrity` and `authenticateVotingParticipant` share this constant. When the Epic 4 contract lands, `ALLOWED_VOTING_PHASES` will be extended for §4.2 and §4.4 so a submitted participant can recover their status on the Waiting screen without receiving `409 DECK_INVALID` or `409 ROUND_NOT_READY`.
 
@@ -289,9 +289,9 @@ Both `GET /voting/status` and `vote:status-changed` (§5.1) return `{ roundId, r
 
 ---
 
-### 4.3. POST `/rooms/:roomCode/voting/ballot` – Submit Ballot (🚧 Planned – T05; UC-04, US-08, FR-21…FR-25, FR-28)
+### 4.3. POST `/rooms/:roomCode/voting/ballot` – Submit Ballot (✅ T05; UC-04, US-08, FR-21…FR-25, FR-28)
 
-> **Notice**: This endpoint is planned for **T05** and is **not** implemented on this branch. It is documented here to define the contract and lock down the request and response shapes. Do not implement unrelated POST endpoints.
+> **Notice**: Implemented in **T05** (`src/modules/voting/ballot.submit.ts`). `ALREADY_SUBMITTED_CONFLICT` returns `acceptedBallot` as a sibling of `details` inside `error`. The BA tally policy for departed voters (TD-5) is still pending.
 
 Submits the complete, immutable ballot. FE calls it **only** from Confirm Submit in the mandatory dialog (BR-28, FR-22, D-13); opening the dialog or Cancel sends nothing.
 
@@ -314,14 +314,14 @@ Submits the complete, immutable ballot. FE calls it **only** from Confirm Submit
 }
 ```
 
-| Field                | Type                  | Required | Rule                                                                                                                               |
-| -------------------- | --------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `roundId`            | string (uuid)         | Yes      | Must be the active round (§5.2 `roomId / roundId`). Never a former round                                                           |
-| `deckId`             | string (uuid)         | Yes      | Must be the active locked deck                                                                                                     |
-| `deckVersion`        | integer ≥ 1           | Yes      | Must equal the locked deck version                                                                                                 |
-| `choices`            | array, 1…20 items     | Yes      | Exactly one `{placeId, decision}` per deck place; `decision ∈ {LIKE, PASS}`. Order is irrelevant                                   |
-| `superLikePlaceId`   | string \| null        | Yes      | `null` (no Super Like – valid) or one `placeId` whose decision is `LIKE` (BR-10, BR-23)                                            |
-| `submissionIdentity` | string (≤ 64) \| null | No       | Optional client correlation token (UUID per Confirm click). Logged/stored for tracing only – **never** used for equivalence (D-06) |
+| Field                | Type                  | Required | Rule                                                                                                                                  |
+| -------------------- | --------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `roundId`            | string (uuid)         | Yes      | Must be the active round (§5.2 `roomId / roundId`). Never a former round                                                              |
+| `deckId`             | string (uuid)         | Yes      | Must be the active locked deck                                                                                                        |
+| `deckVersion`        | integer ≥ 1           | Yes      | Must equal the locked deck version                                                                                                    |
+| `choices`            | array, 1…20 items     | Yes      | Exactly one `{placeId, decision}` per deck place; `decision ∈ {LIKE, PASS}`. Order is irrelevant                                      |
+| `superLikePlaceId`   | string \| null        | Yes      | `null` (no Super Like – valid) or one non-blank `placeId` whose decision is `LIKE`; `""` / blank is `400 invalid_type` (BR-10, BR-23) |
+| `submissionIdentity` | string (≤ 64) \| null | No       | Optional client correlation token (UUID per Confirm click). Logged/stored for tracing only – **never** used for equivalence (D-06)    |
 
 `participantId` is **not** in the body: the server takes it from the Bearer token, so a client cannot vote for someone else (§5.2 `participantId`).
 
@@ -411,15 +411,15 @@ After a `201` commit only: emit `vote:status-changed` (§5.1).
 
 #### 4.3.5 T05 Implementation Checklist
 
-When implementing `POST /rooms/:roomCode/voting/ballot` in T05:
+Implemented in T05 for `POST /rooms/:roomCode/voting/ballot`:
 
-- [ ] **Transaction commit order**: Invoke `vote:status-changed` event ONLY after the ballot transaction successfully commits to the database (never inside an uncommitted transaction, and never on `200 ALREADY_ACCEPTED` or `409 ALREADY_SUBMITTED_CONFLICT`).
-- [ ] **Super Like consistency**: Require that `superLikePlaceId` (when present) is a `LIKE` choice on the same submitted ballot (BR-10, BR-23, AC-08.9). Reject invalid Super Like with `422 INVALID_BALLOT` rule `INVALID_SUPER_LIKE`.
-- [ ] **Deck consistency**: Validate that submitted `roundId`, `deckId`, and `deckVersion` match the active locked deck (`409 DECK_MISMATCH`), and all `choices` match the exact places in the locked deck (`422 INVALID_BALLOT` rules `INCOMPLETE`, `DUPLICATE_PLACE`, `EXTRA_PLACE`).
-- [ ] **Required deck.version source**: Require that `deckVersion` originates directly from `deck.version` of the active locked deck (never hard-coded).
-- [ ] **Idempotent / locked response shapes**: Return explicit shapes: `201 Created` on first acceptance, `200 OK` with `outcome: "ALREADY_ACCEPTED"` on equivalent retry, and `409 ALREADY_SUBMITTED_CONFLICT` with caller's `acceptedBallot` if already submitted with different choices.
-- [ ] **Lost-response recovery**: Document and support retry recovery (FR-26, VE-26) via `myStatus` in `GET /rooms/:roomCode/voting` (§4.1) and planned `GET /rooms/:roomCode/voting/ballot/me` (§4.4).
-- [ ] **Scope boundary**: Do not implement any unrelated POST endpoints, do not implement T05 ahead of dispatch, and do not claim BA tally policy decided.
+- [x] **Transaction commit order**: Invoke `vote:status-changed` event ONLY after the ballot transaction successfully commits to the database (never inside an uncommitted transaction, and never on `200 ALREADY_ACCEPTED` or `409 ALREADY_SUBMITTED_CONFLICT`).
+- [x] **Super Like consistency**: Require that `superLikePlaceId` (when present) is a `LIKE` choice on the same submitted ballot (BR-10, BR-23, AC-08.9). Reject invalid Super Like with `422 INVALID_BALLOT` rule `INVALID_SUPER_LIKE`.
+- [x] **Deck consistency**: Validate that submitted `roundId`, `deckId`, and `deckVersion` match the active locked deck (`409 DECK_MISMATCH`), and all `choices` match the exact places in the locked deck (`422 INVALID_BALLOT` rules `INCOMPLETE`, `DUPLICATE_PLACE`, `EXTRA_PLACE`).
+- [x] **Required deck.version source**: Require that `deckVersion` originates directly from `deck.version` of the active locked deck (never hard-coded).
+- [x] **Idempotent / locked response shapes**: Return explicit shapes: `201 Created` on first acceptance, `200 OK` with `outcome: "ALREADY_ACCEPTED"` on equivalent retry, and `409 ALREADY_SUBMITTED_CONFLICT` with caller's `acceptedBallot` if already submitted with different choices.
+- [x] **Lost-response recovery**: Document and support retry recovery (FR-26, VE-26) via `myStatus` in `GET /rooms/:roomCode/voting` (§4.1) and `GET /rooms/:roomCode/voting/ballot/me` (§4.4).
+- [x] **Scope boundary**: Do not implement any unrelated POST endpoints, do not implement T05 ahead of dispatch, and do not claim BA tally policy decided.
 
 ---
 
@@ -577,6 +577,7 @@ interface LocalVoteDraft {
 
 | Version | Date        | Changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v0.2.2  | 12 Nov 2026 | T05 implemented (PR #39): §4.3 and §4.4 marked ✅; `ALREADY_SUBMITTED_CONFLICT` returns `acceptedBallot` as a sibling of `details` inside `error`; `INVALID_BALLOT` and `DECK_MISMATCH` `details` may carry `placeIds`; `superLikePlaceId` must be `null` or a non-blank string (empty/blank string is `400 invalid_type`); T05 checklist ticked.                                                                                                                                                                                                                                                                                                                                                                                        |
 | v0.2.1  | 11 Nov 2026 | Address PR #34 review & coordinator boundary: REST §4.2 and socket §5.1 share consistent data-derived snapshot (`updatedAt` from `max(ballots.acceptedAt)` or initial `round.startedAt`); documented equal-timestamp and departure limitations; phase gating aligned with pending Epic 4 agreement (`ALLOWED_VOTING_PHASES = ['DECK_READY']` in both guard and deck check); T05 checklist updated (required `deck.version` source, Super Like consistency); recorded pending BA decision on departed voter tally with SET NULL preservation (§1.2, TD-5); lost-response recovery (§4.1 / §4.4) documented; `ROOM_CLOSED` citations fixed to `BR-18, VE-02`. FE shape compatibility risk noted (FE #32 schemas pending v0.2.x alignment). |
 | v0.2.0  | 11 Nov 2026 | Aligned with Spec v1.2: shared DTOs; `roundId` + `me` in §4.1; §4.2 wrapped with `roundId`/`updatedAt`; full §4.3 (request table, `201 ACCEPTED` / `200 ALREADY_ACCEPTED`, conflict body, validation order, `INVALID_BALLOT` rules, normalization); new §4.4 `GET /voting/ballot/me`; `DECK_MISMATCH`, `INVALID_BALLOT`; `roundId` in `vote:status-changed`; new `voting:terminated`; reused events; VE-01…VE-26 map; local draft shape; fixed Spec refs                                                                                                                                                                                                                                                                                 |
 | v0.1.0  | 10 Nov 2026 | Initial: voting entry, roster status, ballot request, `vote:status-changed`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

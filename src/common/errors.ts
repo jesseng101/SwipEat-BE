@@ -36,11 +36,15 @@ export type ErrorCode =
   | 'NOT_ROUND_PARTICIPANT'
   | 'DECK_INVALID'
   | 'ROUND_NOT_READY'
-  | 'ALREADY_SUBMITTED_CONFLICT';
+  | 'ALREADY_SUBMITTED_CONFLICT'
+  | 'DECK_MISMATCH'
+  | 'INVALID_BALLOT';
 
 export interface ErrorDetail {
   field: string;
   rule: string;
+  /** Optional offending place IDs (INVALID_BALLOT, debugging / QA). */
+  placeIds?: string[];
 }
 
 export class AppError extends Error {
@@ -49,6 +53,8 @@ export class AppError extends Error {
     readonly httpStatus: number,
     message: string,
     readonly details?: ErrorDetail[],
+    /** Extra top-level members of the `error` object (e.g. `acceptedBallot`). */
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'AppError';
@@ -141,5 +147,22 @@ export const deckInvalid = (message = 'The locked deck is invalid.') =>
 export const roundNotReady = (message = 'The round is not in DECK_READY phase.') =>
   new AppError('ROUND_NOT_READY', 409, message);
 export const alreadySubmittedConflict = (
-  message = 'A different ballot has already been submitted and accepted for this round.',
-) => new AppError('ALREADY_SUBMITTED_CONFLICT', 409, message);
+  message = 'Your vote for this round was already submitted and cannot be changed.',
+  acceptedBallot?: unknown,
+) =>
+  new AppError(
+    'ALREADY_SUBMITTED_CONFLICT',
+    409,
+    message,
+    [{ field: 'ballot', rule: 'ALREADY_ACCEPTED' }],
+    acceptedBallot === undefined ? undefined : { acceptedBallot },
+  );
+export const deckMismatch = (fields: string[]) =>
+  new AppError(
+    'DECK_MISMATCH',
+    409,
+    'This ballot does not belong to the active deck of the current round.',
+    fields.map((field) => ({ field, rule: 'MISMATCH' })),
+  );
+export const invalidBallot = (details: ErrorDetail[]) =>
+  new AppError('INVALID_BALLOT', 422, 'The ballot is not a valid, complete ballot.', details);
