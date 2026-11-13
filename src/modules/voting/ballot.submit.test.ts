@@ -60,6 +60,15 @@ describe('validateSubmitBallotBody', () => {
     ]);
   });
 
+  it.each(['', '   '])(
+    'rejects a blank superLikePlaceId (%j) instead of treating it as null',
+    (v) => {
+      expect(detailsOf({ ...validBody(), superLikePlaceId: v })).toEqual([
+        { field: 'superLikePlaceId', rule: 'invalid_type' },
+      ]);
+    },
+  );
+
   it('flags wrong types', () => {
     const details = detailsOf({
       ...validBody(),

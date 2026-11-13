@@ -102,12 +102,15 @@ export function validateSubmitBallotBody(body: unknown): SubmitBallotInput {
     });
   }
 
-  // Required key, value null or a string (an omitted key is not "no Super Like").
+  // Required key, value null or a non-blank string. Neither an omitted key nor an empty/blank
+  // string means "no Super Like"; only an explicit null does.
   const superLike = body.superLikePlaceId;
   if (!('superLikePlaceId' in body) || superLike === undefined) add('superLikePlaceId', 'required');
   else if (
     superLike !== null &&
-    (typeof superLike !== 'string' || superLike.length > MAX_PLACE_ID)
+    (typeof superLike !== 'string' ||
+      superLike.trim().length === 0 ||
+      superLike.length > MAX_PLACE_ID)
   ) {
     add('superLikePlaceId', 'invalid_type');
   }
