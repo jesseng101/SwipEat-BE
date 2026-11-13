@@ -9,7 +9,7 @@
 
 Same rules as the EPIC 1 & EPIC 2 contracts: FE mocks against it, QA writes expected test cases from it, BE implements it. Any change to a request/response shape, error code, or socket event must update this contract in the same PR.
 
-Legend: ✅ implemented (§4.1, §4.2 on `dev`; §4.3, §4.4 in PR #39) · 🚧 contract only, not implemented yet.
+Legend: ✅ implemented · 🚧 contract only, not implemented yet.
 
 ---
 
