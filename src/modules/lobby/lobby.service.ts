@@ -129,9 +129,8 @@ export async function leaveRoom(
   }
   if (me.room.roomCode !== roomCode) throw notAParticipant();
 
-  // Room availability: a CLOSED/EXPIRED room means the participant is effectively gone.
-  // We allow the leave to succeed with INVALID_SESSION semantics per §6.5 footnote.
-  // (assertRoomAvailable would return ROOM_CLOSED/ROOM_EXPIRED which the FE treats the same)
+  // A room past expiresAt (or EXPIRED) answers 410 ROOM_EXPIRED: Leave does not succeed there
+  // (contract §6.5). A CLOSED room has no participant rows, so it never gets this far (401).
   assertRoomAvailable(me.room);
 
   const isHost = me.role === 'HOST';
