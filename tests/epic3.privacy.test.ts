@@ -168,7 +168,7 @@ describe('Epic 3 vote privacy', () => {
     expect(bystander.filter((e) => e.event === 'vote:status-changed')).toHaveLength(0);
   });
 
-  it('a rejected or repeated submit emits nothing and leaks nothing', async () => {
+  it('a rejected submit emits nothing and leaks nothing', async () => {
     const f = await createTrackedLockedDeck({ cardCount: 12 });
     const feed = await listen(f.guests[0]!.token);
     const bad = bodyFor(f, () => 'LIKE', 0);
@@ -178,9 +178,30 @@ describe('Epic 3 vote privacy', () => {
       .set(bearer(f.host.token))
       .send(bad);
     expect(res.status).toBe(422);
-    // The 422 may name the offending place ids (contract) but never other members' data.
-    expect(JSON.stringify(res.body)).not.toContain(f.guests[0]!.id);
+    // The 422 may name the offending place ids (contract) but never roster or ballot data.
+    for (const key of ['roster', 'choices', 'ballot', 'acceptedBallot']) {
+      expect(JSON.stringify(res.body)).not.toContain(`"${key}"`);
+    }
     await new Promise((r) => setTimeout(r, 300));
     expect(feed.filter((e) => e.event === 'vote:status-changed')).toHaveLength(0);
+  });
+
+  it('a repeated identical submit returns 200 and emits no second status event', async () => {
+    const f = await createTrackedLockedDeck({ cardCount: 12, participantCount: 3 });
+    const feed = await listen(f.host.token);
+    const body = bodyFor(f, () => 'LIKE', 0);
+    const send = () =>
+      request(app)
+        .post(`${base(f.room.roomCode)}/ballot`)
+        .set(bearer(f.guests[0]!.token))
+        .send(body);
+    await send().expect(201);
+    await new Promise((r) => setTimeout(r, 400));
+    const before = feed.filter((e) => e.event === 'vote:status-changed').length;
+    expect(before).toBe(1);
+
+    await send().expect(200);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(feed.filter((e) => e.event === 'vote:status-changed')).toHaveLength(before);
   });
 });

@@ -195,8 +195,14 @@ describe('ballot write guard (assertBallotWriteAllowed)', () => {
     await hasLock;
 
     // The submit passes the middleware (the room still looks open) and waits on the lock.
-    const pending = submit(f, f.host.token).then((res) => res);
+    let settled = false;
+    const pending = submit(f, f.host.token).then((res) => {
+      settled = true;
+      return res;
+    });
     await new Promise((r) => setTimeout(r, 300));
+    // The submit is really blocked on the lock, not just slow or already refused.
+    expect(settled).toBe(false);
     release();
     await closer;
     const res = await pending;
