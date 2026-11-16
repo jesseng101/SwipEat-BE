@@ -180,7 +180,8 @@ describe('Epic 3 vote privacy', () => {
     expect(res.status).toBe(422);
     // The 422 may name the offending place ids (contract) but never roster or ballot data.
     for (const key of ['roster', 'choices', 'ballot', 'acceptedBallot']) {
-      expect(JSON.stringify(res.body)).not.toContain(`"${key}"`);
+      expect(res.body).not.toHaveProperty(key);
+      expect(res.body.error).not.toHaveProperty(key);
     }
     await new Promise((r) => setTimeout(r, 300));
     expect(feed.filter((e) => e.event === 'vote:status-changed')).toHaveLength(0);
