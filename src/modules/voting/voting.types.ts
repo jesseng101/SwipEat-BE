@@ -74,3 +74,10 @@ export interface MyBallotDto {
   myStatus: VotingParticipantStatus;
   ballot: AcceptedBallotDto | null;
 }
+
+/** voting:terminated (contract 5.2). */
+export type VotingTerminationReason = 'ELIGIBILITY_LOST' | 'ROUND_CANCELLED' | 'ROUND_ADVANCED';
+export interface VotingTerminatedPayload {
+  roundId: string;
+  reason: VotingTerminationReason;
+}
