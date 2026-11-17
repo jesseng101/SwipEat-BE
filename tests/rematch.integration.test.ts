@@ -345,5 +345,53 @@ describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
       .send({});
     expect(missingConfirm.status).toBe(409);
     expect(missingConfirm.body.error.code).toBe('CONFIRMATION_REQUIRED');
+
+    // Valid direct start by new Host after DECLINED -> 201 and GET /context/state
+    const directStart = await request(app)
+      .post(`/api/v1/rooms/${fixture.room.roomCode}/rematch/start`)
+      .set('Authorization', `Bearer ${fixture.guests[1]!.token}`)
+      .send({ confirm: true });
+    expect(directStart.status).toBe(201);
+    expect(directStart.body.round.phase).toBe('COLLECTING');
+    expect(directStart.body.round.previousRoundId).toBe(fixture.round.id);
+
+    const stateAfterDirectStart = await request(app)
+      .get(`/api/v1/rooms/${fixture.room.roomCode}/context/state`)
+      .set('Authorization', `Bearer ${fixture.guests[1]!.token}`);
+    expect(stateAfterDirectStart.status).toBe(200);
+    expect(stateAfterDirectStart.body.round.phase).toBe('COLLECTING');
+    expect(stateAfterDirectStart.body.epic4?.rematchRequest?.status).toBe('DECLINED');
+    expect(stateAfterDirectStart.body.epic4?.rematchRequest?.roundId).toBe(fixture.round.id);
+
+    // Separate fixture: PENDING request -> 201 start -> GET /context/state shows ACCEPTED
+    const pendingFixture = await createTrackedLockedDeck({ cardCount: 4 });
+    await addCommittedResult(
+      pendingFixture.round.id,
+      pendingFixture.deck.id,
+      pendingFixture.deck.places[0]!.placeId,
+    );
+    const pendingReq = await request(app)
+      .post(`/api/v1/rooms/${pendingFixture.room.roomCode}/rematch/request`)
+      .set('Authorization', `Bearer ${pendingFixture.guests[0]!.token}`);
+    expect(pendingReq.status).toBe(201);
+
+    const acceptedStart = await request(app)
+      .post(`/api/v1/rooms/${pendingFixture.room.roomCode}/rematch/start`)
+      .set('Authorization', `Bearer ${pendingFixture.host.token}`)
+      .send({ confirm: true });
+    expect(acceptedStart.status).toBe(201);
+    expect(acceptedStart.body.round.phase).toBe('COLLECTING');
+    expect(acceptedStart.body.round.previousRoundId).toBe(pendingFixture.round.id);
+
+    const stateAfterAcceptedStart = await request(app)
+      .get(`/api/v1/rooms/${pendingFixture.room.roomCode}/context/state`)
+      .set('Authorization', `Bearer ${pendingFixture.guests[0]!.token}`);
+    expect(stateAfterAcceptedStart.status).toBe(200);
+    expect(stateAfterAcceptedStart.body.round.phase).toBe('COLLECTING');
+    expect(stateAfterAcceptedStart.body.epic4?.rematchRequest).toMatchObject({
+      roundId: pendingFixture.round.id,
+      status: 'ACCEPTED',
+      requestedByParticipantId: pendingFixture.guests[0]!.id,
+    });
   });
 });
