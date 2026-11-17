@@ -221,13 +221,10 @@ export const invalidPhase = (
 export const rematchRequired = (
   message = 'This round has finished. Please use rematch to start a new round.',
 ) =>
-  new AppError('REMATCH_REQUIRED', 409, message, [
-    { field: 'round', rule: 'USE_REMATCH_START' },
-  ]);
+  new AppError('REMATCH_REQUIRED', 409, message, [{ field: 'round', rule: 'USE_REMATCH_START' }]);
 
 export const insufficientAcceptedBallots = (
   round: RoundSnapshot,
   details?: ErrorDetail[],
   message = 'At least 2 accepted ballots are required for Force Finish.',
-) =>
-  new AppError('INSUFFICIENT_ACCEPTED_BALLOTS', 409, message, details, { round });
+) => new AppError('INSUFFICIENT_ACCEPTED_BALLOTS', 409, message, details, { round });

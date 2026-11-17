@@ -29,23 +29,32 @@ function mockPrisma(options: {
     stateVersion: options.roomStateVersion ?? 10,
   }) as Record<string, unknown> & { stateVersion?: number };
 
-  const participant = options.participant !== undefined ? options.participant : {
-    id: 'caller-uuid-1',
-    role: 'HOST',
-    sessionTokenHash: 'valid-hash',
-    room,
-  };
+  const participant =
+    options.participant !== undefined
+      ? options.participant
+      : {
+          id: 'caller-uuid-1',
+          role: 'HOST',
+          sessionTokenHash: 'valid-hash',
+          room,
+        };
 
-  const caller = options.caller !== undefined ? options.caller : {
-    id: 'caller-uuid-1',
-    role: 'HOST',
-  };
+  const caller =
+    options.caller !== undefined
+      ? options.caller
+      : {
+          id: 'caller-uuid-1',
+          role: 'HOST',
+        };
 
-  const round = options.round !== undefined ? options.round : {
-    id: 'round-uuid-1',
-    roundNo: 1,
-    phase: 'VOTING',
-  };
+  const round =
+    options.round !== undefined
+      ? options.round
+      : {
+          id: 'round-uuid-1',
+          roundNo: 1,
+          phase: 'VOTING',
+        };
 
   const latestRound = options.latestRound !== undefined ? options.latestRound : round;
 
@@ -90,9 +99,11 @@ function mockPrisma(options: {
     participant: {
       findUnique: vi.fn().mockResolvedValue(participant),
     },
-    $transaction: vi.fn().mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => {
-      return callback(tx);
-    }),
+    $transaction: vi
+      .fn()
+      .mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => {
+        return callback(tx);
+      }),
   };
 
   return { db, tx, updateRound, updateRoom, queryRaw };
@@ -109,10 +120,15 @@ describe('Abandon Voting (T25)', () => {
     });
     const emitSpy = vi.spyOn(abandonEvents, 'emitRoundAbandoned').mockImplementation(() => {});
 
-    const res = await abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-      prismaClient: db as never,
-      now: () => NOW,
-    });
+    const res = await abandonRound(
+      'ABC123',
+      'bearer-token',
+      { confirm: true },
+      {
+        prismaClient: db as never,
+        now: () => NOW,
+      },
+    );
 
     expect(res.httpStatus).toBe(200);
     expect(res.body.phase).toBe('CANCELLED');
@@ -136,10 +152,15 @@ describe('Abandon Voting (T25)', () => {
     });
     const emitSpy = vi.spyOn(abandonEvents, 'emitRoundAbandoned').mockImplementation(() => {});
 
-    const res = await abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-      prismaClient: db as never,
-      now: () => NOW,
-    });
+    const res = await abandonRound(
+      'ABC123',
+      'bearer-token',
+      { confirm: true },
+      {
+        prismaClient: db as never,
+        now: () => NOW,
+      },
+    );
 
     expect(res.httpStatus).toBe(200);
     expect(res.body.phase).toBe('CANCELLED');
@@ -154,10 +175,15 @@ describe('Abandon Voting (T25)', () => {
       includedParticipants: [{ participantId: 'p1', excluded: false }],
     });
 
-    const res = await abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-      prismaClient: db as never,
-      now: () => NOW,
-    });
+    const res = await abandonRound(
+      'ABC123',
+      'bearer-token',
+      { confirm: true },
+      {
+        prismaClient: db as never,
+        now: () => NOW,
+      },
+    );
     expect(res.httpStatus).toBe(200);
     expect(res.body.phase).toBe('CANCELLED');
   });
@@ -168,10 +194,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'NOT_HOST',
       httpStatus: 403,
@@ -189,10 +220,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'ROOM_EXPIRED',
       httpStatus: 410,
@@ -210,10 +246,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'ROOM_CLOSED',
       httpStatus: 410,
@@ -226,10 +267,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'ROUND_ALREADY_TERMINAL',
       httpStatus: 409,
@@ -243,10 +289,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'INVALID_PHASE',
       httpStatus: 409,
@@ -261,10 +312,15 @@ describe('Abandon Voting (T25)', () => {
     });
     const emitSpy = vi.spyOn(abandonEvents, 'emitRoundAbandoned').mockImplementation(() => {});
 
-    const res = await abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-      prismaClient: db as never,
-      now: () => NOW,
-    });
+    const res = await abandonRound(
+      'ABC123',
+      'bearer-token',
+      { confirm: true },
+      {
+        prismaClient: db as never,
+        now: () => NOW,
+      },
+    );
 
     expect(res.httpStatus).toBe(200);
     expect(res.body.phase).toBe('CANCELLED');
@@ -288,10 +344,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'ABANDON_NOT_ALLOWED',
       httpStatus: 409,
@@ -308,10 +369,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'ABANDON_NOT_ALLOWED',
       httpStatus: 409,
@@ -332,10 +398,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'ABANDON_NOT_ALLOWED',
       httpStatus: 409,
@@ -349,10 +420,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: 'true' }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: 'true' },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'VALIDATION_ERROR',
       httpStatus: 400,
@@ -360,10 +436,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: false }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: false },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'VALIDATION_ERROR',
       httpStatus: 400,
@@ -378,10 +459,15 @@ describe('Abandon Voting (T25)', () => {
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', {}, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        {},
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'CONFIRMATION_REQUIRED',
       httpStatus: 409,
@@ -397,10 +483,15 @@ describe('Abandon Voting (T25)', () => {
     const emitSpy = vi.spyOn(abandonEvents, 'emitRoundAbandoned').mockImplementation(() => {});
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: true }, {
-        prismaClient: db as never,
-        now: () => NOW,
-      }),
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        {
+          prismaClient: db as never,
+          now: () => NOW,
+        },
+      ),
     ).rejects.toThrow('DB write failed');
 
     expect(emitSpy).not.toHaveBeenCalled();

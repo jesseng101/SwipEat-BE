@@ -1,4 +1,12 @@
-import type { DeckPlace, MasterDeck, Prisma, PrismaClient, Room, Round, RoundPhase } from '@prisma/client';
+import type {
+  DeckPlace,
+  MasterDeck,
+  Prisma,
+  PrismaClient,
+  Room,
+  Round,
+  RoundPhase,
+} from '@prisma/client';
 
 import { generateParticipantToken, generateRoomCode, hashToken } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';

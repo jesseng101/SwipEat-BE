@@ -312,5 +312,63 @@ describe('Voting Lifecycle (E4-T23)', () => {
       expect(res.body.outcome).toBe('ALREADY_ACCEPTED');
       expect(res.body.ballot.ballotId).toBe('ballot-accepted-earlier');
     });
+
+    it('preserves equivalent already-accepted ballot retry after round phase becomes CANCELLED', async () => {
+      const places = [{ placeId: 'pl-1', rank: 1, name: 'P1' }];
+      const fakeDeck = { id: 'd1', roundId: 'rnd1', version: 1, size: 1, places };
+      const fakeRoom = {
+        id: 'r1',
+        roomCode: 'ABC123',
+        status: 'ACTIVE',
+        expiresAt: new Date(Date.now() + 60000),
+        stateVersion: 16,
+      };
+      const fakeRound = { id: 'rnd1', roomId: 'r1', phase: 'CANCELLED', deck: fakeDeck };
+      const fakeParticipant = { id: 'p1', sessionTokenHash: 'hash', room: fakeRoom };
+
+      const ctx: VotingContext = {
+        room: fakeRoom as never,
+        round: fakeRound as never,
+        participant: fakeParticipant as never,
+        roundParticipant: { roundId: 'rnd1', participantId: 'p1', excluded: false } as never,
+      };
+
+      vi.spyOn(prisma.masterDeck, 'findUnique').mockResolvedValue(fakeDeck as never);
+
+      const { normalizeBallotHash } = await import('../ballot/ballot.hash.js');
+      const hash = normalizeBallotHash({
+        deckId: 'd1',
+        deckVersion: 1,
+        superLikePlaceId: null,
+        choices: [{ placeId: 'pl-1', decision: 'LIKE' }],
+      });
+
+      const existingBallot = {
+        id: 'ballot-accepted-before-cancel',
+        roundId: 'rnd1',
+        deckId: 'd1',
+        deckVersion: 1,
+        participantId: 'p1',
+        superLikePlaceId: null,
+        normalizedHash: hash,
+        acceptedAt: new Date('2026-11-17T11:59:00Z'),
+        choices: [{ placeId: 'pl-1', decision: 'LIKE' }],
+      };
+
+      vi.spyOn(prisma.ballot, 'findUnique').mockResolvedValue(existingBallot as never);
+
+      const res = await submitBallot(ctx, {
+        roundId: 'rnd1',
+        deckId: 'd1',
+        deckVersion: 1,
+        choices: [{ placeId: 'pl-1', decision: 'LIKE' }],
+        superLikePlaceId: null,
+        submissionIdentity: null,
+      });
+
+      expect(res.httpStatus).toBe(200);
+      expect(res.body.outcome).toBe('ALREADY_ACCEPTED');
+      expect(res.body.ballot.ballotId).toBe('ballot-accepted-before-cancel');
+    });
   });
 });

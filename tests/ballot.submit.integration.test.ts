@@ -393,10 +393,19 @@ describe('POST /voting/ballot: guard order (contract 3.1)', () => {
     expect([n.status, n.body.error.code]).toEqual([409, 'CONTEXT_NOT_STARTED']);
 
     const cancelled = await createTrackedLockedDeck({ cardCount: 12 });
+    const cancelledHostBody = bodyFor(cancelled);
+    const firstAccepted = await post(cancelled, cancelled.host.token, cancelledHostBody);
+    expect(firstAccepted.status).toBe(201);
     await prisma.round.update({ where: { id: cancelled.round.id }, data: { phase: 'CANCELLED' } });
-    const cancelledRes = await post(cancelled, cancelled.host.token, bodyFor(cancelled));
-    expect([cancelledRes.status, cancelledRes.body.error.code]).toEqual([409, 'ROUND_NOT_VOTING']);
-    expect(cancelledRes.body.error.round).toMatchObject({
+    const retryAfterCancel = await post(cancelled, cancelled.host.token, cancelledHostBody);
+    expect(retryAfterCancel.status).toBe(200);
+    expect(retryAfterCancel.body.outcome).toBe('ALREADY_ACCEPTED');
+    const cancelledNewRes = await post(cancelled, cancelled.guests[0]!.token, bodyFor(cancelled));
+    expect([cancelledNewRes.status, cancelledNewRes.body.error.code]).toEqual([
+      409,
+      'ROUND_NOT_VOTING',
+    ]);
+    expect(cancelledNewRes.body.error.round).toMatchObject({
       roundId: cancelled.round.id,
       phase: 'CANCELLED',
     });

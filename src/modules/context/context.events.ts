@@ -31,12 +31,7 @@ export const contextEvents = {
     }
   },
 
-  cancelled(
-    roomId: string,
-    roundNo: number,
-    roundId?: string,
-    roomStateVersion?: number,
-  ): void {
+  cancelled(roomId: string, roundNo: number, roundId?: string, roomStateVersion?: number): void {
     try {
       getIo()
         .to(`room:${roomId}`)

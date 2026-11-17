@@ -60,7 +60,11 @@ describe('Context Lifecycle (E4-T09)', () => {
         includedLockedAt: null,
       };
 
-      const lobbyState = await loadContextState(room as never, caller as never, cancelledRound as never);
+      const lobbyState = await loadContextState(
+        room as never,
+        caller as never,
+        cancelledRound as never,
+      );
       expect(lobbyState.round).toBeNull();
       expect(lobbyState.status).toBeNull();
 
@@ -81,7 +85,11 @@ describe('Context Lifecycle (E4-T09)', () => {
       vi.spyOn(prisma.criteriaRecord, 'findMany').mockResolvedValue([]);
       vi.spyOn(prisma.masterDeck, 'findUnique').mockResolvedValue(null);
 
-      const resolvedState = await loadContextState(room as never, caller as never, resolvedRound as never);
+      const resolvedState = await loadContextState(
+        room as never,
+        caller as never,
+        resolvedRound as never,
+      );
       expect(resolvedState.round).not.toBeNull();
       expect(resolvedState.round?.phase).toBe('RESOLVED');
       expect(resolvedState.round?.roundId).toBe('r-resolved');
@@ -107,20 +115,43 @@ describe('Context Lifecycle (E4-T09)', () => {
       };
 
       const participants = [
-        { id: 'host-1', roomId: 'room-1', nickname: 'H', role: 'HOST', joinedAt: new Date(), connectionStatus: 'CONNECTED' },
-        { id: 'g1', roomId: 'room-1', nickname: 'G1', role: 'GUEST', joinedAt: new Date(), connectionStatus: 'CONNECTED' },
-        { id: 'g2', roomId: 'room-1', nickname: 'G2', role: 'GUEST', joinedAt: new Date(), connectionStatus: 'CONNECTED' },
+        {
+          id: 'host-1',
+          roomId: 'room-1',
+          nickname: 'H',
+          role: 'HOST',
+          joinedAt: new Date(),
+          connectionStatus: 'CONNECTED',
+        },
+        {
+          id: 'g1',
+          roomId: 'room-1',
+          nickname: 'G1',
+          role: 'GUEST',
+          joinedAt: new Date(),
+          connectionStatus: 'CONNECTED',
+        },
+        {
+          id: 'g2',
+          roomId: 'room-1',
+          nickname: 'G2',
+          role: 'GUEST',
+          joinedAt: new Date(),
+          connectionStatus: 'CONNECTED',
+        },
       ];
 
-      const createRoundSpy = vi.fn().mockImplementation((args: { data: { excludedPlaceIds: string[] } }) => ({
-        id: 'r-2',
-        roundNo: 2,
-        phase: 'COLLECTING',
-        excludedPlaceIds: args.data.excludedPlaceIds,
-        startedAt: new Date(),
-        previousRoundId: null,
-        includedLockedAt: null,
-      }));
+      const createRoundSpy = vi
+        .fn()
+        .mockImplementation((args: { data: { excludedPlaceIds: string[] } }) => ({
+          id: 'r-2',
+          roundNo: 2,
+          phase: 'COLLECTING',
+          excludedPlaceIds: args.data.excludedPlaceIds,
+          startedAt: new Date(),
+          previousRoundId: null,
+          includedLockedAt: null,
+        }));
 
       vi.spyOn(prisma, '$transaction').mockImplementation(async (cb) => {
         const tx = {

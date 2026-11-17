@@ -56,7 +56,11 @@ describe('Abandon & Ballot Concurrency Suite (E4-T25, E4-T23, E4-T09)', () => {
       round: { findUnique: vi.fn().mockResolvedValue({ ...fakeRound, phase: roundPhase }) },
       participant: { findUnique: vi.fn().mockResolvedValue(fakeGuest2) },
       roundParticipant: {
-        findUnique: vi.fn().mockResolvedValue({ roundId: 'round-conc-1', participantId: 'guest-2', excluded: false }),
+        findUnique: vi.fn().mockResolvedValue({
+          roundId: 'round-conc-1',
+          participantId: 'guest-2',
+          excluded: false,
+        }),
       },
     };
 
@@ -127,9 +131,14 @@ describe('Abandon & Ballot Concurrency Suite (E4-T25, E4-T23, E4-T09)', () => {
     };
 
     await expect(
-      abandonRound('CNC002', 'host-tok', { confirm: true }, {
-        prismaClient: fakeDb as never,
-      }),
+      abandonRound(
+        'CNC002',
+        'host-tok',
+        { confirm: true },
+        {
+          prismaClient: fakeDb as never,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'ABANDON_NOT_ALLOWED',
       httpStatus: 409,
@@ -187,9 +196,14 @@ describe('Abandon & Ballot Concurrency Suite (E4-T25, E4-T23, E4-T09)', () => {
     };
 
     await expect(
-      abandonRound('DEP001', 'host-tok', { confirm: true }, {
-        prismaClient: fakeDb as never,
-      }),
+      abandonRound(
+        'DEP001',
+        'host-tok',
+        { confirm: true },
+        {
+          prismaClient: fakeDb as never,
+        },
+      ),
     ).rejects.toMatchObject({
       code: 'ABANDON_NOT_ALLOWED',
       httpStatus: 409,
@@ -202,7 +216,9 @@ describe('Abandon & Ballot Concurrency Suite (E4-T25, E4-T23, E4-T09)', () => {
     const fakeRoomId = 'room-socket-test-1';
     const emitSpy = vi.fn();
     const toSpy = vi.fn().mockReturnValue({ emit: emitSpy });
-    vi.spyOn(socketGateway, 'getIo').mockReturnValue({ to: toSpy } as unknown as ReturnType<typeof socketGateway.getIo>);
+    vi.spyOn(socketGateway, 'getIo').mockReturnValue({ to: toSpy } as unknown as ReturnType<
+      typeof socketGateway.getIo
+    >);
 
     emitRoundAbandoned(fakeRoomId, 'round-42', 103);
 
@@ -260,9 +276,14 @@ describe('Abandon & Ballot Concurrency Suite (E4-T25, E4-T23, E4-T09)', () => {
     const emitSpy = vi.spyOn(abandonEvents, 'emitRoundAbandoned').mockImplementation(() => {});
 
     // First call (replay on already cancelled round)
-    const res = await abandonRound('RPL001', 'host-tok', { confirm: true }, {
-      prismaClient: fakeDb as never,
-    });
+    const res = await abandonRound(
+      'RPL001',
+      'host-tok',
+      { confirm: true },
+      {
+        prismaClient: fakeDb as never,
+      },
+    );
 
     expect(res.httpStatus).toBe(200);
     expect(res.body).toEqual({
