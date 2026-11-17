@@ -119,17 +119,20 @@ export async function abandonRound(
     }
 
     // Confirm validation: documented guard priority
-    // Bad confirm type -> VALIDATION_ERROR (400)
-    // confirm: true required, else CONFIRMATION_REQUIRED (409)
-    if (typeof body !== 'object' || body === null) {
+    // Missing confirm -> CONFIRMATION_REQUIRED (409)
+    // False or non-boolean confirm -> VALIDATION_ERROR (400)
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
       throw validationError([{ field: 'confirm', rule: 'invalid_type' }]);
     }
     const candidate = body as { confirm?: unknown };
-    if ('confirm' in candidate && typeof candidate.confirm !== 'boolean') {
+    if (!('confirm' in candidate) || candidate.confirm === undefined) {
+      throw confirmationRequired();
+    }
+    if (typeof candidate.confirm !== 'boolean') {
       throw validationError([{ field: 'confirm', rule: 'invalid_type' }]);
     }
-    if (candidate.confirm !== true) {
-      throw confirmationRequired();
+    if (candidate.confirm === false) {
+      throw validationError([{ field: 'confirm', rule: 'must_be_true' }]);
     }
 
     // Step 8: Roster and ballot checks

@@ -231,4 +231,3 @@ export const insufficientAcceptedBallots = (
   message = 'At least 2 accepted ballots are required for Force Finish.',
 ) =>
   new AppError('INSUFFICIENT_ACCEPTED_BALLOTS', 409, message, details, { round });
-

@@ -122,7 +122,7 @@ describe('Context Lifecycle (E4-T09)', () => {
         includedLockedAt: null,
       }));
 
-      vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+      vi.spyOn(prisma, '$transaction').mockImplementation(async (cb) => {
         const tx = {
           $queryRaw: vi.fn().mockResolvedValue([]),
           room: { findUnique: vi.fn().mockResolvedValue(room) },
@@ -145,7 +145,7 @@ describe('Context Lifecycle (E4-T09)', () => {
             findUnique: vi.fn().mockResolvedValue(null),
           },
         };
-        return cb(tx);
+        return (cb as (tx: unknown) => Promise<unknown>)(tx);
       });
 
       vi.spyOn(prisma.participant, 'findMany').mockResolvedValue(participants as never);
@@ -182,14 +182,14 @@ describe('Context Lifecycle (E4-T09)', () => {
           roomId: 'room-1',
         };
 
-        vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+        vi.spyOn(prisma, '$transaction').mockImplementation(async (cb) => {
           const tx = {
             $queryRaw: vi.fn().mockResolvedValue([]),
             room: { findUnique: vi.fn().mockResolvedValue(room) },
             participant: { findUnique: vi.fn().mockResolvedValue(host) },
             round: { findFirst: vi.fn().mockResolvedValue(finishedRound) },
           };
-          return cb(tx);
+          return (cb as (tx: unknown) => Promise<unknown>)(tx);
         });
 
         await expect(startContextCollection(room as never, host as never)).rejects.toMatchObject({
@@ -215,14 +215,14 @@ describe('Context Lifecycle (E4-T09)', () => {
           roomId: 'room-1',
         };
 
-        vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+        vi.spyOn(prisma, '$transaction').mockImplementation(async (cb) => {
           const tx = {
             $queryRaw: vi.fn().mockResolvedValue([]),
             room: { findUnique: vi.fn().mockResolvedValue(room) },
             participant: { findUnique: vi.fn().mockResolvedValue(host) },
             round: { findFirst: vi.fn().mockResolvedValue(activeRound) },
           };
-          return cb(tx);
+          return (cb as (tx: unknown) => Promise<unknown>)(tx);
         });
 
         await expect(startContextCollection(room as never, host as never)).rejects.toMatchObject({
@@ -250,14 +250,14 @@ describe('Context Lifecycle (E4-T09)', () => {
         roomId: 'room-1',
       };
 
-      vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+      vi.spyOn(prisma, '$transaction').mockImplementation(async (cb) => {
         const tx = {
           $queryRaw: vi.fn().mockResolvedValue([]),
           room: { findUnique: vi.fn().mockResolvedValue(room) },
           participant: { findUnique: vi.fn().mockResolvedValue(host) },
           round: { findFirst: vi.fn().mockResolvedValue(votingRound) },
         };
-        return cb(tx);
+        return (cb as (tx: unknown) => Promise<unknown>)(tx);
       });
 
       await expect(cancelContextCollection(room as never, host as never)).rejects.toMatchObject({
@@ -282,14 +282,14 @@ describe('Context Lifecycle (E4-T09)', () => {
           roomId: 'room-1',
         };
 
-        vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+        vi.spyOn(prisma, '$transaction').mockImplementation(async (cb) => {
           const tx = {
             $queryRaw: vi.fn().mockResolvedValue([]),
             room: { findUnique: vi.fn().mockResolvedValue(room) },
             participant: { findUnique: vi.fn().mockResolvedValue(host) },
             round: { findFirst: vi.fn().mockResolvedValue(round) },
           };
-          return cb(tx);
+          return (cb as (tx: unknown) => Promise<unknown>)(tx);
         });
 
         await expect(cancelContextCollection(room as never, host as never)).rejects.toMatchObject({

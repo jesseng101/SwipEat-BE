@@ -90,8 +90,8 @@ Adheres strictly to the specification check order:
 7. **Phase Checks**:
    - If round is `RESOLVED` or `NO_POSITIVE` -> `409 ROUND_ALREADY_TERMINAL` with `{ roundId, phase, roomStateVersion }`.
    - If round phase ≠ `VOTING` (e.g. `FINALIZING`, `TIE_ROULETTE`, `COLLECTING`) -> `409 INVALID_PHASE` with `{ roundId, phase, roomStateVersion }`.
-8. `400 CONFIRMATION_REQUIRED`: Missing `confirm` field in request body.
-9. `400 VALIDATION_ERROR`: `confirm` is present but not boolean `true` (e.g. `false` or non-boolean).
+8. `409 CONFIRMATION_REQUIRED`: Missing `confirm` field in request body.
+9. `400 VALIDATION_ERROR`: `confirm` is present but not boolean `true` (`false` or non-boolean).
 10. `409 ABANDON_NOT_ALLOWED`:
     - If accepted ballots count >= 2: Returns `409 ABANDON_NOT_ALLOWED` with message advising Force Finish.
     - If pending voters count == 0: Returns `409 ABANDON_NOT_ALLOWED`.

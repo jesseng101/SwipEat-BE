@@ -202,7 +202,7 @@ describe('Abandon & Ballot Concurrency Suite (E4-T25, E4-T23, E4-T09)', () => {
     const fakeRoomId = 'room-socket-test-1';
     const emitSpy = vi.fn();
     const toSpy = vi.fn().mockReturnValue({ emit: emitSpy });
-    vi.spyOn(socketGateway, 'getIo' as never).mockReturnValue({ to: toSpy });
+    vi.spyOn(socketGateway, 'getIo').mockReturnValue({ to: toSpy } as unknown as ReturnType<typeof socketGateway.getIo>);
 
     emitRoundAbandoned(fakeRoomId, 'round-42', 103);
 

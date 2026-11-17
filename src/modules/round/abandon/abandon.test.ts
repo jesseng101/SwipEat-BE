@@ -10,7 +10,7 @@ const NOW = new Date('2026-11-17T12:00:00.000Z');
 const FUTURE = new Date(NOW.getTime() + 3600_000);
 
 function mockPrisma(options: {
-  room?: unknown;
+  room?: Record<string, unknown> | null;
   participant?: unknown;
   caller?: unknown;
   latestRound?: unknown;
@@ -21,13 +21,13 @@ function mockPrisma(options: {
   throwOnUpdate?: boolean;
 }) {
   const queryRaw = vi.fn().mockResolvedValue([]);
-  const room = options.room ?? {
+  const room = (options.room ?? {
     id: 'room-uuid-1',
     roomCode: 'ABC123',
     status: 'ACTIVE',
     expiresAt: FUTURE,
     stateVersion: options.roomStateVersion ?? 10,
-  };
+  }) as Record<string, unknown> & { stateVersion?: number };
 
   const participant = options.participant !== undefined ? options.participant : {
     id: 'caller-uuid-1',
@@ -342,7 +342,7 @@ describe('Abandon Voting (T25)', () => {
     });
   });
 
-  it('rejects bad confirm type with 400 VALIDATION_ERROR (guard priority: after host, room and phase checks)', async () => {
+  it('rejects bad confirm type or confirm: false with 400 VALIDATION_ERROR', async () => {
     const { db } = mockPrisma({
       acceptedBallots: [],
       includedParticipants: [{ participantId: 'p1', excluded: false }],
@@ -356,17 +356,29 @@ describe('Abandon Voting (T25)', () => {
     ).rejects.toMatchObject({
       code: 'VALIDATION_ERROR',
       httpStatus: 400,
+      details: [{ field: 'confirm', rule: 'invalid_type' }],
+    });
+
+    await expect(
+      abandonRound('ABC123', 'bearer-token', { confirm: false }, {
+        prismaClient: db as never,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      httpStatus: 400,
+      details: [{ field: 'confirm', rule: 'must_be_true' }],
     });
   });
 
-  it('rejects missing or false confirm with 409 CONFIRMATION_REQUIRED', async () => {
+  it('rejects missing confirm with 409 CONFIRMATION_REQUIRED', async () => {
     const { db } = mockPrisma({
       acceptedBallots: [],
       includedParticipants: [{ participantId: 'p1', excluded: false }],
     });
 
     await expect(
-      abandonRound('ABC123', 'bearer-token', { confirm: false }, {
+      abandonRound('ABC123', 'bearer-token', {}, {
         prismaClient: db as never,
         now: () => NOW,
       }),

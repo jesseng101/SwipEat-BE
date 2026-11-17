@@ -99,7 +99,7 @@ describe('Voting Lifecycle (E4-T23)', () => {
         ],
       };
 
-      vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+      vi.spyOn(prisma, '$transaction').mockImplementation(async (cb) => {
         const tx = {
           $queryRaw: vi.fn().mockResolvedValue([]),
           room: { findUnique: vi.fn().mockResolvedValue(fakeRoom) },
@@ -109,7 +109,7 @@ describe('Voting Lifecycle (E4-T23)', () => {
           ballot: { create: vi.fn().mockResolvedValue(fakeCreatedBallot) },
           ballotChoice: { createMany: vi.fn().mockResolvedValue({ count: 2 }) },
         };
-        return cb(tx);
+        return (cb as (tx: unknown) => Promise<unknown>)(tx);
       });
 
       const res = await submitBallot(ctx, {
@@ -149,7 +149,7 @@ describe('Voting Lifecycle (E4-T23)', () => {
       // No existing ballot (new voter)
       vi.spyOn(prisma.ballot, 'findUnique').mockResolvedValue(null);
 
-      vi.spyOn(prisma, '$transaction').mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+      vi.spyOn(prisma, '$transaction').mockImplementation(async (cb) => {
         const tx = {
           $queryRaw: vi.fn().mockResolvedValue([]),
           room: { findUnique: vi.fn().mockResolvedValue(fakeRoom) },
@@ -157,7 +157,7 @@ describe('Voting Lifecycle (E4-T23)', () => {
           participant: { findUnique: vi.fn().mockResolvedValue(fakeParticipant) },
           roundParticipant: { findUnique: vi.fn().mockResolvedValue({ excluded: false }) },
         };
-        return cb(tx);
+        return (cb as (tx: unknown) => Promise<unknown>)(tx);
       });
 
       await expect(
