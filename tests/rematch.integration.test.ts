@@ -47,7 +47,7 @@ async function addCommittedResult(roundId: string, deckId: string, winnerPlaceId
 
 describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
   it('handles 2 simultaneous rematch requests under lock: one 201, one 200, one PENDING row, one version bump, one event', async () => {
-    const fixture = await createTrackedLockedDeck({ cardCount: 5 });
+    const fixture = await createTrackedLockedDeck({ cardCount: 5, participantCount: 3 });
     await addCommittedResult(fixture.round.id, fixture.deck.id, fixture.deck.places[0]!.placeId);
 
     const beforeVersion = fixture.room.stateVersion;
@@ -72,7 +72,7 @@ describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
   });
 
   it('handles 2 simultaneous Host start tabs under lock: one 201, one 200, one COLLECTING round, one version bump, one event', async () => {
-    const fixture = await createTrackedLockedDeck({ cardCount: 5 });
+    const fixture = await createTrackedLockedDeck({ cardCount: 5, participantCount: 3 });
     await addCommittedResult(fixture.round.id, fixture.deck.id, fixture.deck.places[0]!.placeId);
 
     await requestRematch(fixture.room.roomCode, fixture.guests[0]!.token, {
@@ -118,7 +118,7 @@ describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
   });
 
   it('persists request across Host transfer & requester departure; old Host gets 403, new Host declines/starts', async () => {
-    const fixture = await createTrackedLockedDeck({ cardCount: 3 });
+    const fixture = await createTrackedLockedDeck({ cardCount: 3, participantCount: 3 });
     await addCommittedResult(fixture.round.id, fixture.deck.id, fixture.deck.places[0]!.placeId);
 
     // Guest 0 requests rematch, then leaves the room (requestedByParticipantId -> NULL via SetNull)
@@ -191,7 +191,7 @@ describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
   });
 
   it('enforces >= 3 boundary, confirmation, expiry/closure under lock, and never treats CANCELLED as rematch', async () => {
-    const fixture = await createTrackedLockedDeck({ cardCount: 2 });
+    const fixture = await createTrackedLockedDeck({ cardCount: 2, participantCount: 3 });
     await addCommittedResult(fixture.round.id, fixture.deck.id, fixture.deck.places[0]!.placeId);
 
     // Missing confirm -> 409 CONFIRMATION_REQUIRED
@@ -223,7 +223,7 @@ describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
 
   it('derives 1 and 20 actual placeIds (not UUIDs), excludes only immediate prior in round 3, keeps old data immutable & criteria NOT_STARTED', async () => {
     // 1-place deck
-    const f1 = await createTrackedLockedDeck({ cardCount: 1 });
+    const f1 = await createTrackedLockedDeck({ cardCount: 1, participantCount: 3 });
     await addCommittedResult(f1.round.id, f1.deck.id, f1.deck.places[0]!.placeId);
 
     // Add criteria & ballot on round 1 to verify immutability and no copy
@@ -253,7 +253,7 @@ describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
     expect(await prisma.roundResult.findUnique({ where: { roundId: f1.round.id } })).not.toBeNull();
 
     // 20-place deck + 3rd round non-cumulative exclusion
-    const f20 = await createTrackedLockedDeck({ cardCount: 20 });
+    const f20 = await createTrackedLockedDeck({ cardCount: 20, participantCount: 3 });
     await addCommittedResult(f20.round.id, f20.deck.id, f20.deck.places[0]!.placeId);
     // Simulate round 1 having excluded 'round-0-place' earlier
     await prisma.round.update({
@@ -277,7 +277,7 @@ describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
 
   it('exposes rematchRequest on GET /context/state across refresh, Host transfer, requester departure, decline, and start', async () => {
     const app = createApp();
-    const fixture = await createTrackedLockedDeck({ cardCount: 4 });
+    const fixture = await createTrackedLockedDeck({ cardCount: 4, participantCount: 3 });
     await addCommittedResult(fixture.round.id, fixture.deck.id, fixture.deck.places[0]!.placeId);
 
     // Request rematch via HTTP route
@@ -368,7 +368,7 @@ describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
     expect(stateAfterDirectStart.body.epic4?.rematchRequest?.roundId).toBe(fixture.round.id);
 
     // Separate fixture: PENDING request -> 201 start -> GET /context/state shows ACCEPTED
-    const pendingFixture = await createTrackedLockedDeck({ cardCount: 4 });
+    const pendingFixture = await createTrackedLockedDeck({ cardCount: 4, participantCount: 3 });
     await addCommittedResult(
       pendingFixture.round.id,
       pendingFixture.deck.id,
