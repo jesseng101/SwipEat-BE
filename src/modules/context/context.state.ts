@@ -181,6 +181,12 @@ export function buildContextState(input: {
     },
     status: buildContextStatus(round, participants),
     myCriteria: me.inRound ? input.myCriteria : null,
-    deck: me.inRound && round.phase === 'DECK_READY' ? input.deck : null,
+    deck:
+      me.inRound &&
+      ['DECK_READY', 'VOTING', 'FINALIZING', 'TIE_ROULETTE', 'RESOLVED', 'NO_POSITIVE'].includes(
+        round.phase,
+      )
+        ? input.deck
+        : null,
   };
 }

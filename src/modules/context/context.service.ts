@@ -152,7 +152,9 @@ export async function loadContextState(
     prisma.criteriaRecord.findMany({
       where: { roundId: round.id },
     }),
-    round.phase === 'DECK_READY'
+    ['DECK_READY', 'VOTING', 'FINALIZING', 'TIE_ROULETTE', 'RESOLVED', 'NO_POSITIVE'].includes(
+      round.phase,
+    )
       ? prisma.masterDeck.findUnique({
           where: { roundId: round.id },
           include: { places: true },
