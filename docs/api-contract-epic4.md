@@ -188,6 +188,32 @@ interface ResultPresentationDto {
   tiedPlaces: DeckPlaceDto[]; // From DeckPlace snapshot in deck rank order, [] unless ROULETTE
 }
 
+/**
+ * Peer Card Presentation Allowlist (DeckPlaceDto):
+ * Only safe immutable presentation fields from DeckPlace snapshot are included:
+ * - rank (number): Locked deck rank (1-indexed)
+ * - placeId (string): Unique venue identifier
+ * - name (string): Venue name
+ * - photoUrl (string | null): Primary photo URL
+ * - address (string): Formatted physical address
+ * - latitude (number): Map coordinate (intentional peer display policy)
+ * - longitude (number): Map coordinate (intentional peer display policy)
+ * - cuisineTags (Cuisine[]): Categories
+ * - priceLevel (PriceLevel | null): Price tier
+ * - rating (number | null): Aggregated rating
+ * - menuPreview (string[]): Preview items
+ * - menuUrl (string | null): External menu URL (intentional peer display policy)
+ * - dietarySupportTags (Dietary[]): Dietary accommodations
+ * - allergenAccommodationTags (Allergy[]): Allergen accommodations
+ * - distanceKm (number): Distance from room reference
+ * - metadataSource (string): Data attribution source (intentional peer display policy)
+ *
+ * Strict Privacy & Anti-Leak Policy:
+ * - totalScore, scores, drawIndex, countedBallotIds, individual voter identities,
+ *   and voter ballot choices are NEVER included in presentation cards.
+ * - Internal ORM columns (id, deckId, createdAt, updatedAt) are strictly excluded.
+ */
+
 interface VotingProgressDto {
   includedCount: number;
   acceptedCount: number;
@@ -212,6 +238,7 @@ interface RematchRequestDto {
 Rules for supplementary state:
 
 - `resultPresentation`: populated from immutable `DeckPlace` snapshot only when latest round is `RESOLVED` or `NO_POSITIVE`. Never changes even if live `Place` records are edited in DB. `null` before result or after a round is `CANCELLED`.
+- If the latest round of the room is `CANCELLED`, `GET /context/state` returns the room in Lobby state (`round: null`, `epic4: null`). It never falls back or resurrects older non-cancelled rounds.
 - `votingProgress`: non-null only while phase is `VOTING`.
 - `hostActions`: non-null only for the **current** Host while phase is `VOTING` and room is `ACTIVE`. Former Hosts after a transfer receive `null`.
 - `rematchRequest`: shows the pending or latest request for the latest round. Contains no requester ballot data. Survives Host transfer.
@@ -246,6 +273,11 @@ Client synchronization rule (FE):
 Readable by every current room member (included voters, excluded and waiting members, outside-roster Host).
 
 - **Pre-conditions:** room `ACTIVE` (otherwise `410`); a latest round exists (otherwise `409 CONTEXT_NOT_STARTED`).
+- **Snapshot Consistency & Transaction Isolation:**
+  - Evaluated inside an interactive transaction with explicit `RepeatableRead` isolation (`Prisma.TransactionIsolationLevel.RepeatableRead`).
+  - Re-verifies session validity, participant room membership, and room availability (`ROOM_CLOSED`, `ROOM_EXPIRED`) inside the transaction snapshot boundary.
+  - Reads `stateVersion`, latest round (by `roundNo DESC`), and committed result atomically without skew or phantom reads.
+  - No write locks (`FOR UPDATE`) are taken; atomic consistency is achieved via MVCC RepeatableRead snapshot.
 - **Response `200`:** `RoundResultDto` (§4.1).
 
 #### Example A: Committed result by Roulette (`RESOLVED`):

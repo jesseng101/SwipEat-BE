@@ -97,6 +97,13 @@ export async function findActiveRound(roomId: string): Promise<Round | null> {
   });
 }
 
+export async function findLatestRound(roomId: string): Promise<Round | null> {
+  return prisma.round.findFirst({
+    where: { roomId },
+    orderBy: { roundNo: 'desc' },
+  });
+}
+
 function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   const sortedA = [...a].sort();
@@ -119,7 +126,7 @@ export async function loadContextState(
   caller: Participant,
   round: Round | null,
 ): Promise<ContextStateDto> {
-  if (!round) {
+  if (!round || round.phase === 'CANCELLED') {
     return buildContextState({
       round: null,
       me: {

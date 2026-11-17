@@ -29,13 +29,55 @@ export interface MapperRoomInput {
  * Validates the stored result snapshot consistency.
  * Reject inconsistent stored snapshots safely without guessing winners or scores.
  */
-function assertConsistentSnapshot(
+export function assertConsistentSnapshot(
   phase: string,
   result: RoundResult,
   deckRankMap?: Map<string, number>,
 ): void {
   if (result.includedVoterCount < 0 || result.acceptedVoterCount < 0) {
     throw new AppError('INTERNAL_ERROR', 500, 'Inconsistent stored snapshot: negative voter count');
+  }
+
+  if (result.acceptedVoterCount > result.includedVoterCount) {
+    throw new AppError(
+      'INTERNAL_ERROR',
+      500,
+      'Inconsistent stored snapshot: acceptedVoterCount cannot exceed includedVoterCount',
+    );
+  }
+
+  if (phase === 'NO_POSITIVE') {
+    if (result.winnerPlaceId !== null) {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        500,
+        'Inconsistent stored snapshot: NO_POSITIVE phase must have null winnerPlaceId',
+      );
+    }
+    if (result.method !== 'NONE') {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        500,
+        'Inconsistent stored snapshot: NO_POSITIVE phase must have method NONE',
+      );
+    }
+    if (Array.isArray(result.tiedTopPlaceIds) && result.tiedTopPlaceIds.length > 0) {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        500,
+        'Inconsistent stored snapshot: NO_POSITIVE phase cannot have tiedTopPlaceIds',
+      );
+    }
+  }
+
+  if (result.method !== 'ROULETTE') {
+    if (Array.isArray(result.tiedTopPlaceIds) && result.tiedTopPlaceIds.length > 0) {
+      throw new AppError(
+        'INTERNAL_ERROR',
+        500,
+        'Inconsistent stored snapshot: non-ROULETTE method cannot have tiedTopPlaceIds',
+      );
+    }
   }
 
   if (phase === 'RESOLVED') {
@@ -61,6 +103,14 @@ function assertConsistentSnapshot(
           'Inconsistent stored snapshot: ROULETTE method requires at least 2 tied places',
         );
       }
+      const uniqueTies = new Set(result.tiedTopPlaceIds);
+      if (uniqueTies.size !== result.tiedTopPlaceIds.length) {
+        throw new AppError(
+          'INTERNAL_ERROR',
+          500,
+          'Inconsistent stored snapshot: duplicate place IDs in tiedTopPlaceIds',
+        );
+      }
       if (!result.tiedTopPlaceIds.includes(result.winnerPlaceId)) {
         throw new AppError(
           'INTERNAL_ERROR',
@@ -68,27 +118,23 @@ function assertConsistentSnapshot(
           'Inconsistent stored snapshot: ROULETTE winner must be in tiedTopPlaceIds',
         );
       }
+      if (deckRankMap) {
+        for (const tieId of result.tiedTopPlaceIds) {
+          if (!deckRankMap.has(tieId)) {
+            throw new AppError(
+              'INTERNAL_ERROR',
+              500,
+              'Inconsistent stored snapshot: ROULETTE tiedTopPlaceIds contains place not in locked deck',
+            );
+          }
+        }
+      }
     }
     if (deckRankMap && !deckRankMap.has(result.winnerPlaceId)) {
       throw new AppError(
         'INTERNAL_ERROR',
         500,
         'Inconsistent stored snapshot: winnerPlaceId not in locked deck',
-      );
-    }
-  } else if (phase === 'NO_POSITIVE') {
-    if (result.winnerPlaceId !== null) {
-      throw new AppError(
-        'INTERNAL_ERROR',
-        500,
-        'Inconsistent stored snapshot: NO_POSITIVE phase must have null winnerPlaceId',
-      );
-    }
-    if (result.method !== 'NONE') {
-      throw new AppError(
-        'INTERNAL_ERROR',
-        500,
-        'Inconsistent stored snapshot: NO_POSITIVE phase must have method NONE',
       );
     }
   }

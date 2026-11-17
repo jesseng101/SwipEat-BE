@@ -12,7 +12,9 @@ import type {
   Round,
   RoundResult,
 } from '@prisma/client';
+import { AppError } from '../../common/errors.js';
 import { toDeckPlaceDto } from '../context/context.mapper.js';
+import { assertConsistentSnapshot } from './result.mapper.js';
 import type {
   Epic4StateDto,
   HostActionsDto,
@@ -30,6 +32,9 @@ export function toResultPresentationDto(
     return null;
   }
 
+  const deckRankMap = new Map(deckPlaces.map((p) => [p.placeId, p.rank]));
+  assertConsistentSnapshot(phase, result, deckRankMap);
+
   if (phase === 'NO_POSITIVE') {
     return {
       winnerPlace: null,
@@ -38,8 +43,15 @@ export function toResultPresentationDto(
   }
 
   // phase === 'RESOLVED'
-  const winner = deckPlaces.find((p) => p.placeId === result.winnerPlaceId) ?? null;
-  const winnerPlace = winner ? toDeckPlaceDto(winner) : null;
+  const winner = deckPlaces.find((p) => p.placeId === result.winnerPlaceId);
+  if (!winner) {
+    throw new AppError(
+      'INTERNAL_ERROR',
+      500,
+      'Inconsistent stored snapshot: winnerPlaceId not in locked deck',
+    );
+  }
+  const winnerPlace = toDeckPlaceDto(winner);
 
   let tiedPlaces: ReturnType<typeof toDeckPlaceDto>[] = [];
   if (result.method === 'ROULETTE' && Array.isArray(result.tiedTopPlaceIds)) {

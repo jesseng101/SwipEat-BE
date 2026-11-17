@@ -120,6 +120,53 @@ describe('Result Supplement (Epic 4 additive object for GET context/state)', () 
       expect(pres?.winnerPlace?.address).not.toBe(livePlaceRecord.address);
     });
 
+    it('throws 500 INTERNAL_ERROR on corrupted RESOLVED result where winner is missing from deckPlaces instead of silently returning null winner', () => {
+      const corruptedResult: RoundResult = {
+        ...dummyResult,
+        winnerPlaceId: 'missing-alien-place',
+      };
+
+      expect(() =>
+        toResultPresentationDto(corruptedResult, dummyDeckPlaces, 'RESOLVED'),
+      ).toThrowError(/winnerPlaceId not in locked deck/);
+    });
+
+    it('throws 500 INTERNAL_ERROR on corrupted RESOLVED result with invalid tie or count invariants', () => {
+      const corruptedCountResult: RoundResult = {
+        ...dummyResult,
+        acceptedVoterCount: 5,
+        includedVoterCount: 3,
+      };
+
+      expect(() =>
+        toResultPresentationDto(corruptedCountResult, dummyDeckPlaces, 'RESOLVED'),
+      ).toThrowError(/acceptedVoterCount cannot exceed includedVoterCount/);
+    });
+
+    it('verifies winnerPlace strictly contains only the 16 allowlisted DeckPlaceDto presentation fields', () => {
+      const pres = toResultPresentationDto(dummyResult, dummyDeckPlaces, 'RESOLVED');
+      const keys = Object.keys(pres!.winnerPlace!).sort();
+      const expectedKeys = [
+        'rank',
+        'placeId',
+        'name',
+        'photoUrl',
+        'address',
+        'latitude',
+        'longitude',
+        'cuisineTags',
+        'priceLevel',
+        'rating',
+        'menuPreview',
+        'menuUrl',
+        'dietarySupportTags',
+        'allergenAccommodationTags',
+        'distanceKm',
+        'metadataSource',
+      ].sort();
+      expect(keys).toEqual(expectedKeys);
+    });
+
     it('returns tiedPlaces in deck rank order when method is ROULETTE', () => {
       const rouletteResult: RoundResult = {
         ...dummyResult,

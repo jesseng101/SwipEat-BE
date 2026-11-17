@@ -149,6 +149,18 @@ describe('Result Service (E4-T07 - getLatestRoundResult)', () => {
   });
 
   describe('Round retrieval and atomicity', () => {
+    it('executes in an interactive transaction with RepeatableRead isolation', async () => {
+      vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(mockParticipant as never);
+      vi.mocked(prisma.room.findUnique).mockResolvedValueOnce({ stateVersion: 105 } as never);
+      vi.mocked(prisma.round.findFirst).mockResolvedValueOnce(mockRound as never);
+
+      await getLatestRoundResult(roomCode, validToken);
+
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: 'RepeatableRead',
+      });
+    });
+
     it('throws 409 CONTEXT_NOT_STARTED when no round exists in the room', async () => {
       vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(mockParticipant as never);
       vi.mocked(prisma.room.findUnique).mockResolvedValueOnce({ stateVersion: 100 } as never);

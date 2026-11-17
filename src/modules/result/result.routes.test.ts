@@ -264,5 +264,86 @@ describe('Result Routes (GET /api/v1/rooms/:roomCode/round/result)', () => {
       // Scores must NEVER leak
       expect(res.body.epic4.resultPresentation.winnerPlace.totalScore).toBeUndefined();
     });
+
+    it('returns Lobby state (round: null, epic4: null) when latest round is CANCELLED even if older round was RESOLVED', async () => {
+      // Participant auth
+      vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(mockParticipant as never);
+
+      // Latest round is CANCELLED (roundNo 2, while an older roundNo 1 was RESOLVED)
+      vi.mocked(prisma.round.findFirst).mockResolvedValueOnce({
+        id: 'round-uuid-2',
+        roomId: mockRoom.id,
+        roundNo: 2,
+        phase: 'CANCELLED',
+        startedAt: new Date(),
+        excludedPlaceIds: [],
+        lastNoMatchFingerprint: null,
+        includedLockedAt: null,
+        previousRoundId: 'round-uuid-1',
+      } as never);
+
+      const res = await request(app)
+        .get(`/api/v1/rooms/${roomCode}/context/state`)
+        .set('Authorization', `Bearer ${validToken}`);
+
+      expect(res.status).toBe(200);
+      // State is Lobby: round is null and epic4 is null (not resurrecting round 1!)
+      expect(res.body.round).toBeNull();
+      expect(res.body.epic4 ?? null).toBeNull();
+    });
+
+    it('evaluates latest NO_POSITIVE round itself (winnerPlace: null, tiedPlaces: [])', async () => {
+      // Participant auth
+      vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(mockParticipant as never);
+
+      // Latest round is NO_POSITIVE
+      vi.mocked(prisma.round.findFirst).mockResolvedValueOnce({
+        id: 'round-uuid-no-pos',
+        roomId: mockRoom.id,
+        roundNo: 2,
+        phase: 'NO_POSITIVE',
+        startedAt: new Date(),
+        excludedPlaceIds: [],
+        lastNoMatchFingerprint: null,
+        includedLockedAt: new Date(),
+        previousRoundId: null,
+      } as never);
+
+      vi.mocked(prisma.participant.findMany).mockResolvedValueOnce([mockParticipant as never]);
+      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValueOnce([]);
+      vi.mocked(prisma.criteriaRecord.findMany).mockResolvedValueOnce([]);
+
+      vi.mocked(prisma.roundResult.findUnique).mockResolvedValue({
+        id: 'res-no-pos',
+        roundId: 'round-uuid-no-pos',
+        deckId: 'deck-uuid-1',
+        trigger: 'ALL_SUBMITTED',
+        method: 'NONE',
+        cutoffAt: new Date(),
+        includedVoterCount: 3,
+        acceptedVoterCount: 3,
+        countedBallotIds: [],
+        scores: {},
+        tiedTopPlaceIds: [],
+        drawIndex: null,
+        winnerPlaceId: null,
+        createdAt: new Date(),
+      } as never);
+      vi.mocked(prisma.deckPlace.findMany).mockResolvedValueOnce([]);
+      vi.mocked(prisma.rematchRequest.findFirst).mockResolvedValueOnce(null);
+
+      const res = await request(app)
+        .get(`/api/v1/rooms/${roomCode}/context/state`)
+        .set('Authorization', `Bearer ${validToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.round).not.toBeNull();
+      expect(res.body.round.phase).toBe('NO_POSITIVE');
+      expect(res.body.epic4).toBeDefined();
+      expect(res.body.epic4.resultPresentation).toEqual({
+        winnerPlace: null,
+        tiedPlaces: [],
+      });
+    });
   });
 });

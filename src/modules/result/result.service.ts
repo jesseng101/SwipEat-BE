@@ -1,62 +1,114 @@
 // src/modules/result/result.service.ts
 // Service logic for GET /rooms/:roomCode/round/result (E4-T07).
-// Atomic read snapshot for room version, latest round, and committed result.
+// Snapshot consistency boundary for room version, latest round, and committed result.
 
-import { contextNotStarted } from '../../common/errors.js';
+import { Prisma } from '@prisma/client';
+import {
+  contextNotStarted,
+  invalidRoomCode,
+  invalidSession,
+  notAParticipant,
+} from '../../common/errors.js';
+import { ROOM_CODE_PATTERN } from '../../config/constants.js';
+import { hashToken } from '../../lib/crypto.js';
 import { prisma } from '../../lib/prisma.js';
-import { authenticateParticipant } from '../context/context.service.js';
+import { assertRoomAvailable } from '../context/context.state.js';
 import { toRoundResultDto } from './result.mapper.js';
 import type { RoundResultDto } from './result.types.js';
 
 /**
- * Loads the current round result snapshot for any room participant.
+ * Loads the current round result snapshot for any authenticated room member.
  *
- * Guard checks (via authenticateParticipant):
- * 1. INVALID_ROOM_CODE
- * 2. INVALID_SESSION -> NOT_A_PARTICIPANT
- * 3. ROOM_CLOSED -> ROOM_EXPIRED
+ * Snapshot Consistency Architecture:
+ * - Executes within an interactive transaction with explicit RepeatableRead isolation
+ *   (Prisma.TransactionIsolationLevel.RepeatableRead).
+ * - All reads are scoped to `tx`: session/participant lookup, room availability & stateVersion,
+ *   latest round, round result, and locked deck place ranks.
+ * - This ensures repeatable read semantics without non-repeatable reads or skew between room stateVersion
+ *   and round result data. Note: does not take write locks (FOR UPDATE); uses MVCC RepeatableRead snapshot.
  *
- * Requirements:
- * - Readable by any current room member (included, waiting, excluded, outside-roster Host).
+ * In-Transaction Guard Checks:
+ * 1. INVALID_ROOM_CODE (400): Malformed room code pattern.
+ * 2. INVALID_SESSION (401): Missing token or no matching participant session hash.
+ * 3. NOT_A_PARTICIPANT (403): Token participant belongs to a different room.
+ * 4. ROOM_CLOSED (410) / ROOM_EXPIRED (410): Re-evaluated within transaction at current time.
+ * 5. CONTEXT_NOT_STARTED (409): Room has not started any round yet.
+ *
+ * Peer Equity:
+ * - Readable equally by included voters, waiting participants, excluded participants,
+ *   and current Host (even if outside roster).
  * - Reads LATEST round by roundNo DESC (not latest non-cancelled).
- * - Atomic read snapshot of room stateVersion, round, and result.
- * - If no round exists in the room: throws 409 CONTEXT_NOT_STARTED.
  * - Strict peer payload mapper (12 fields committed, 3 fields pre-result).
  */
 export async function getLatestRoundResult(
   roomCode: string,
   token: string | undefined,
 ): Promise<RoundResultDto> {
-  const { room } = await authenticateParticipant(roomCode, token);
+  const normalizedCode = roomCode.trim().toUpperCase();
+  if (!ROOM_CODE_PATTERN.test(normalizedCode)) {
+    throw invalidRoomCode();
+  }
 
-  return prisma.$transaction(async (tx) => {
-    const dbRoom = await tx.room.findUnique({
-      where: { id: room.id },
-      select: { stateVersion: true },
-    });
+  if (!token || typeof token !== 'string') {
+    throw invalidSession();
+  }
 
-    const latestRound = await tx.round.findFirst({
-      where: { roomId: room.id },
-      orderBy: { roundNo: 'desc' },
-      include: {
-        result: true,
-        deck: {
-          include: {
-            places: {
-              select: { placeId: true, rank: true },
-              orderBy: { rank: 'asc' },
+  const tokenHash = hashToken(token);
+
+  return prisma.$transaction(
+    async (tx) => {
+      // 1. Authenticate participant and retrieve room inside transaction snapshot
+      const participant = await tx.participant.findUnique({
+        where: { sessionTokenHash: tokenHash },
+        include: { room: true },
+      });
+
+      if (!participant) {
+        throw invalidSession();
+      }
+
+      if (participant.room.roomCode !== normalizedCode) {
+        throw notAParticipant();
+      }
+
+      // 2. Re-verify room availability inside the transaction consistency boundary
+      assertRoomAvailable(participant.room, new Date());
+
+      const roomId = participant.room.id;
+
+      // 3. Re-read room stateVersion from tx
+      const dbRoom = await tx.room.findUnique({
+        where: { id: roomId },
+        select: { stateVersion: true },
+      });
+
+      // 4. Read latest round (by roundNo DESC) with result and locked deck places
+      const latestRound = await tx.round.findFirst({
+        where: { roomId },
+        orderBy: { roundNo: 'desc' },
+        include: {
+          result: true,
+          deck: {
+            include: {
+              places: {
+                select: { placeId: true, rank: true },
+                orderBy: { rank: 'asc' },
+              },
             },
           },
         },
-      },
-    });
+      });
 
-    if (!latestRound) {
-      throw contextNotStarted();
-    }
+      if (!latestRound) {
+        throw contextNotStarted();
+      }
 
-    const stateVersion = dbRoom?.stateVersion ?? room.stateVersion ?? 0;
+      const stateVersion = dbRoom?.stateVersion ?? participant.room.stateVersion ?? 0;
 
-    return toRoundResultDto({ stateVersion }, latestRound);
-  });
+      return toRoundResultDto({ stateVersion }, latestRound);
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+    },
+  );
 }

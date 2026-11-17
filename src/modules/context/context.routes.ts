@@ -8,7 +8,7 @@ import { buildContextOptions } from './context.options.js';
 import {
   authenticateParticipant,
   cancelContextCollection,
-  findActiveRound,
+  findLatestRound,
   getContextStatus,
   loadContextState,
   getMyCriteria,
@@ -113,8 +113,8 @@ contextRouter.get('/rooms/:roomCode/context/state', async (req, res) => {
   if (!token) throw invalidSession();
 
   const { room, participant } = await authenticateParticipant(roomCode, token);
-  const activeRound = await findActiveRound(room.id);
-  const state = await loadContextState(room, participant, activeRound);
+  const latestRound = await findLatestRound(room.id);
+  const state = await loadContextState(room, participant, latestRound);
 
   res.status(200).json(state);
 });

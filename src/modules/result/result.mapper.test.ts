@@ -337,5 +337,98 @@ describe('Result Mapper (E4-T07 - strict §9.1 peer payload)', () => {
 
       expect(() => toRoundResultDto(room, round)).toThrowError(/negative voter count/);
     });
+
+    it('throws 500 INTERNAL_ERROR when acceptedVoterCount exceeds includedVoterCount', () => {
+      const room = { stateVersion: 101 };
+      const round = {
+        id: 'round-1',
+        phase: 'RESOLVED' as const,
+        result: {
+          ...baseResult,
+          includedVoterCount: 3,
+          acceptedVoterCount: 4, // exceeds included
+        },
+        deck: dummyDeck,
+      };
+
+      expect(() => toRoundResultDto(room, round)).toThrowError(
+        /acceptedVoterCount cannot exceed includedVoterCount/,
+      );
+    });
+
+    it('throws 500 INTERNAL_ERROR when non-ROULETTE method has tiedTopPlaceIds', () => {
+      const room = { stateVersion: 101 };
+      const round = {
+        id: 'round-1',
+        phase: 'RESOLVED' as const,
+        result: {
+          ...baseResult,
+          method: 'DIRECT_SCORE' as const,
+          tiedTopPlaceIds: ['place-a', 'place-b'], // forbidden for DIRECT_SCORE
+        },
+        deck: dummyDeck,
+      };
+
+      expect(() => toRoundResultDto(room, round)).toThrowError(
+        /non-ROULETTE method cannot have tiedTopPlaceIds/,
+      );
+    });
+
+    it('throws 500 INTERNAL_ERROR when ROULETTE tiedTopPlaceIds contains duplicate place IDs', () => {
+      const room = { stateVersion: 101 };
+      const round = {
+        id: 'round-1',
+        phase: 'RESOLVED' as const,
+        result: {
+          ...baseResult,
+          method: 'ROULETTE' as const,
+          tiedTopPlaceIds: ['place-a', 'place-a'],
+          winnerPlaceId: 'place-a',
+        },
+        deck: dummyDeck,
+      };
+
+      expect(() => toRoundResultDto(room, round)).toThrowError(
+        /duplicate place IDs in tiedTopPlaceIds/,
+      );
+    });
+
+    it('throws 500 INTERNAL_ERROR when ROULETTE tiedTopPlaceIds contains place ID not in locked deck', () => {
+      const room = { stateVersion: 101 };
+      const round = {
+        id: 'round-1',
+        phase: 'RESOLVED' as const,
+        result: {
+          ...baseResult,
+          method: 'ROULETTE' as const,
+          tiedTopPlaceIds: ['place-a', 'alien-place-999'],
+          winnerPlaceId: 'place-a',
+        },
+        deck: dummyDeck,
+      };
+
+      expect(() => toRoundResultDto(room, round)).toThrowError(
+        /ROULETTE tiedTopPlaceIds contains place not in locked deck/,
+      );
+    });
+
+    it('throws 500 INTERNAL_ERROR when NO_POSITIVE has non-empty tiedTopPlaceIds', () => {
+      const room = { stateVersion: 101 };
+      const round = {
+        id: 'round-1',
+        phase: 'NO_POSITIVE' as const,
+        result: {
+          ...baseResult,
+          method: 'NONE' as const,
+          winnerPlaceId: null,
+          tiedTopPlaceIds: ['place-a'],
+        },
+        deck: dummyDeck,
+      };
+
+      expect(() => toRoundResultDto(room, round)).toThrowError(
+        /NO_POSITIVE phase cannot have tiedTopPlaceIds/,
+      );
+    });
   });
 });
