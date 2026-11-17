@@ -152,6 +152,42 @@ export async function submitBallot(
     where: { roundId: round.id },
     include: { places: { orderBy: { rank: 'asc' } } },
   });
+
+  if (round.phase === 'CANCELLED') {
+    const existing = await findAcceptedBallot(round.id, participant.id);
+    if (
+      existing &&
+      deck &&
+      existing.deckId === deck.id &&
+      input.roundId === round.id &&
+      input.deckId === deck.id &&
+      input.deckVersion === deck.version
+    ) {
+      const rankByPlace = new Map(deck.places.map((p) => [p.placeId, p.rank]));
+      const submittedHash = normalizeBallotHash({
+        deckId: deck.id,
+        deckVersion: deck.version,
+        superLikePlaceId: input.superLikePlaceId,
+        choices: input.choices,
+      });
+      if (existing.normalizedHash === submittedHash) {
+        return {
+          httpStatus: 200,
+          body: {
+            outcome: 'ALREADY_ACCEPTED',
+            myStatus: 'SUBMITTED',
+            ballot: toDto(existing, rankByPlace),
+          },
+        };
+      }
+    }
+    throw roundNotVoting({
+      roundId: round.id,
+      phase: round.phase,
+      roomStateVersion: room.stateVersion,
+    });
+  }
+
   assertDeckIntegrity(deck, round);
 
   const mismatched: string[] = [];

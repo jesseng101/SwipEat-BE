@@ -15,7 +15,12 @@ describe('Voting Lifecycle (E4-T23)', () => {
 
   describe('authenticateVotingParticipant phase gating', () => {
     it('accepts VOTING phase for voting endpoints', async () => {
-      const fakeRoom = { id: 'r1', roomCode: 'ABC123', status: 'ACTIVE', expiresAt: new Date(Date.now() + 60000) };
+      const fakeRoom = {
+        id: 'r1',
+        roomCode: 'ABC123',
+        status: 'ACTIVE',
+        expiresAt: new Date(Date.now() + 60000),
+      };
       const fakeParticipant = { id: 'p1', sessionTokenHash: 'hash', room: fakeRoom };
       const fakeRound = { id: 'rnd1', roomId: 'r1', phase: 'VOTING' };
       const fakeMember = { roundId: 'rnd1', participantId: 'p1', excluded: false };
@@ -31,7 +36,12 @@ describe('Voting Lifecycle (E4-T23)', () => {
     it('accepts FINALIZING, TIE_ROULETTE, RESOLVED, and NO_POSITIVE phases for post-voting reads', async () => {
       const phases = ['FINALIZING', 'TIE_ROULETTE', 'RESOLVED', 'NO_POSITIVE'];
       for (const phase of phases) {
-        const fakeRoom = { id: 'r1', roomCode: 'ABC123', status: 'ACTIVE', expiresAt: new Date(Date.now() + 60000) };
+        const fakeRoom = {
+          id: 'r1',
+          roomCode: 'ABC123',
+          status: 'ACTIVE',
+          expiresAt: new Date(Date.now() + 60000),
+        };
         const fakeParticipant = { id: 'p1', sessionTokenHash: 'hash', room: fakeRoom };
         const fakeRound = { id: 'rnd1', roomId: 'r1', phase };
         const fakeMember = { roundId: 'rnd1', participantId: 'p1', excluded: false };
@@ -48,7 +58,12 @@ describe('Voting Lifecycle (E4-T23)', () => {
     it('rejects pre-voting phases (COLLECTING, GENERATING, NO_MATCH) with 409 ROUND_NOT_READY', async () => {
       const prePhases = ['COLLECTING', 'GENERATING', 'NO_MATCH'];
       for (const phase of prePhases) {
-        const fakeRoom = { id: 'r1', roomCode: 'ABC123', status: 'ACTIVE', expiresAt: new Date(Date.now() + 60000) };
+        const fakeRoom = {
+          id: 'r1',
+          roomCode: 'ABC123',
+          status: 'ACTIVE',
+          expiresAt: new Date(Date.now() + 60000),
+        };
         const fakeParticipant = { id: 'p1', sessionTokenHash: 'hash', room: fakeRoom };
         const fakeRound = { id: 'rnd1', roomId: 'r1', phase };
 
@@ -70,7 +85,13 @@ describe('Voting Lifecycle (E4-T23)', () => {
         { placeId: 'pl-2', rank: 2, name: 'P2' },
       ];
       const fakeDeck = { id: 'd1', roundId: 'rnd1', version: 1, size: 2, places };
-      const fakeRoom = { id: 'r1', roomCode: 'ABC123', status: 'ACTIVE', expiresAt: new Date(Date.now() + 60000), stateVersion: 5 };
+      const fakeRoom = {
+        id: 'r1',
+        roomCode: 'ABC123',
+        status: 'ACTIVE',
+        expiresAt: new Date(Date.now() + 60000),
+        stateVersion: 5,
+      };
       const fakeRound = { id: 'rnd1', roomId: 'r1', phase: 'VOTING', deck: fakeDeck };
       const fakeParticipant = { id: 'p1', sessionTokenHash: 'hash', room: fakeRoom };
 
@@ -129,11 +150,15 @@ describe('Voting Lifecycle (E4-T23)', () => {
     });
 
     it('rejects late new ballot when round is no longer VOTING with 409 ROUND_NOT_VOTING and round snapshot', async () => {
-      const places = [
-        { placeId: 'pl-1', rank: 1, name: 'P1' },
-      ];
+      const places = [{ placeId: 'pl-1', rank: 1, name: 'P1' }];
       const fakeDeck = { id: 'd1', roundId: 'rnd1', version: 1, size: 1, places };
-      const fakeRoom = { id: 'r1', roomCode: 'ABC123', status: 'ACTIVE', expiresAt: new Date(Date.now() + 60000), stateVersion: 12 };
+      const fakeRoom = {
+        id: 'r1',
+        roomCode: 'ABC123',
+        status: 'ACTIVE',
+        expiresAt: new Date(Date.now() + 60000),
+        stateVersion: 12,
+      };
       // Round phase transitioned to RESOLVED (cutoff passed)
       const fakeRound = { id: 'rnd1', roomId: 'r1', phase: 'RESOLVED', deck: fakeDeck };
       const fakeParticipant = { id: 'p1', sessionTokenHash: 'hash', room: fakeRoom };
@@ -182,12 +207,61 @@ describe('Voting Lifecycle (E4-T23)', () => {
       });
     });
 
-    it('preserves legitimate already-accepted equivalent retry behavior even when round has moved past VOTING', async () => {
-      const places = [
-        { placeId: 'pl-1', rank: 1, name: 'P1' },
-      ];
+    it('rejects late new ballot when round is CANCELLED with 409 ROUND_NOT_VOTING and round snapshot', async () => {
+      const places = [{ placeId: 'pl-1', rank: 1, name: 'P1' }];
       const fakeDeck = { id: 'd1', roundId: 'rnd1', version: 1, size: 1, places };
-      const fakeRoom = { id: 'r1', roomCode: 'ABC123', status: 'ACTIVE', expiresAt: new Date(Date.now() + 60000), stateVersion: 15 };
+      const fakeRoom = {
+        id: 'r1',
+        roomCode: 'ABC123',
+        status: 'ACTIVE',
+        expiresAt: new Date(Date.now() + 60000),
+        stateVersion: 13,
+      };
+      const fakeRound = { id: 'rnd1', roomId: 'r1', phase: 'CANCELLED', deck: fakeDeck };
+      const fakeParticipant = { id: 'p1', sessionTokenHash: 'hash', room: fakeRoom };
+
+      const ctx: VotingContext = {
+        room: fakeRoom as never,
+        round: fakeRound as never,
+        participant: fakeParticipant as never,
+        roundParticipant: { roundId: 'rnd1', participantId: 'p1', excluded: false } as never,
+      };
+
+      vi.spyOn(prisma.masterDeck, 'findUnique').mockResolvedValue(fakeDeck as never);
+      vi.spyOn(prisma.ballot, 'findUnique').mockResolvedValue(null);
+
+      await expect(
+        submitBallot(ctx, {
+          roundId: 'rnd1',
+          deckId: 'd1',
+          deckVersion: 1,
+          choices: [{ placeId: 'pl-1', decision: 'LIKE' }],
+          superLikePlaceId: null,
+          submissionIdentity: null,
+        }),
+      ).rejects.toMatchObject({
+        code: 'ROUND_NOT_VOTING',
+        httpStatus: 409,
+        extra: {
+          round: {
+            roundId: 'rnd1',
+            phase: 'CANCELLED',
+            roomStateVersion: 13,
+          },
+        },
+      });
+    });
+
+    it('preserves legitimate already-accepted equivalent retry behavior even when round has moved past VOTING', async () => {
+      const places = [{ placeId: 'pl-1', rank: 1, name: 'P1' }];
+      const fakeDeck = { id: 'd1', roundId: 'rnd1', version: 1, size: 1, places };
+      const fakeRoom = {
+        id: 'r1',
+        roomCode: 'ABC123',
+        status: 'ACTIVE',
+        expiresAt: new Date(Date.now() + 60000),
+        stateVersion: 15,
+      };
       // Round is RESOLVED!
       const fakeRound = { id: 'rnd1', roomId: 'r1', phase: 'RESOLVED', deck: fakeDeck };
       const fakeParticipant = { id: 'p1', sessionTokenHash: 'hash', room: fakeRoom };
