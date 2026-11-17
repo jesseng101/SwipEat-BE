@@ -88,7 +88,7 @@ export async function getLatestRoundResult(
         orderBy: { roundNo: 'desc' },
         include: {
           result: true,
-          deck: {
+          masterDeck: {
             include: {
               places: {
                 select: { placeId: true, rank: true },

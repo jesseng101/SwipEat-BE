@@ -76,7 +76,7 @@ describe('Result Service (E4-T07 - getLatestRoundResult)', () => {
     roundNo: 2,
     phase: 'RESOLVED' as const,
     result: mockResult,
-    deck: mockDeck,
+    masterDeck: mockDeck,
   };
 
   beforeEach(() => {
@@ -184,7 +184,7 @@ describe('Result Service (E4-T07 - getLatestRoundResult)', () => {
         orderBy: { roundNo: 'desc' },
         include: {
           result: true,
-          deck: {
+          masterDeck: {
             include: {
               places: {
                 select: { placeId: true, rank: true },

@@ -43,7 +43,7 @@ describe('E4-T07 & E4-T08 Integration Test Suite', () => {
         cutoffAt: new Date(),
         includedVoterCount: 3,
         acceptedVoterCount: 3,
-        countedBallotIds: [crypto.randomUUID()],
+        countedBallotIds: [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()],
         scores: { [winnerPlace.placeId]: 5 },
         winnerPlaceId: winnerPlace.placeId,
       },
@@ -85,6 +85,7 @@ describe('E4-T07 & E4-T08 Integration Test Suite', () => {
         countedBallotIds: [crypto.randomUUID(), crypto.randomUUID()],
         scores: { [p1.placeId]: 2, [p3.placeId]: 2 },
         tiedTopPlaceIds: [p3.placeId, p1.placeId], // Unordered insertion
+        drawIndex: 0,
         winnerPlaceId: p1.placeId,
       },
     });
@@ -138,7 +139,7 @@ describe('E4-T07 & E4-T08 Integration Test Suite', () => {
         cutoffAt: new Date(),
         includedVoterCount: 3,
         acceptedVoterCount: 3,
-        countedBallotIds: [crypto.randomUUID()],
+        countedBallotIds: [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()],
         scores: { [winnerPlace.placeId]: 5 },
         winnerPlaceId: winnerPlace.placeId,
       },

@@ -16,6 +16,9 @@ export interface MapperRoundInput {
   id: string;
   phase: PrismaRoundPhase | string;
   result?: RoundResult | null;
+  masterDeck?: {
+    places: { placeId: string; rank: number }[];
+  } | null;
   deck?: {
     places: { placeId: string; rank: number }[];
   } | null;
@@ -162,10 +165,11 @@ export function toRoundResultDto(room: MapperRoomInput, round: MapperRoundInput)
     return preResult;
   }
 
-  // Build deck rank lookup if deck places provided
+  // Build deck rank lookup if deck places provided (masterDeck or deck)
+  const deck = round.masterDeck ?? round.deck;
   let deckRankMap: Map<string, number> | undefined;
-  if (round.deck?.places) {
-    deckRankMap = new Map(round.deck.places.map((p) => [p.placeId, p.rank]));
+  if (deck?.places) {
+    deckRankMap = new Map(deck.places.map((p) => [p.placeId, p.rank]));
   }
 
   // Validate consistency of stored snapshot
