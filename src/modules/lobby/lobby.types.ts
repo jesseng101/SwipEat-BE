@@ -33,6 +33,7 @@ export interface ServerToClientEvents extends ContextServerToClientEvents {
   'room:expired': (payload: { roomCode: string }) => void;
   'vote:status-changed': (payload: VoteStatusChangedPayload) => void;
   'voting:terminated': (payload: VotingTerminatedPayload) => void;
+  'round:abandoned': (payload: { roundId: string; roomStateVersion: number }) => void;
 }
 
 export interface ClientToServerEvents {

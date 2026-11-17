@@ -31,9 +31,20 @@ export const contextEvents = {
     }
   },
 
-  cancelled(roomId: string, roundNo: number): void {
+  cancelled(
+    roomId: string,
+    roundNo: number,
+    roundId?: string,
+    roomStateVersion?: number,
+  ): void {
     try {
-      getIo().to(`room:${roomId}`).emit('context:cancelled', { roundNo });
+      getIo()
+        .to(`room:${roomId}`)
+        .emit('context:cancelled', {
+          roundNo,
+          ...(roundId !== undefined && { roundId }),
+          ...(roomStateVersion !== undefined && { roomStateVersion }),
+        });
     } catch (err) {
       console.error(`[socket] Failed to broadcast context:cancelled for room ${roomId}:`, err);
     }

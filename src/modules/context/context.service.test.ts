@@ -345,7 +345,7 @@ describe('Context Service', () => {
       expect(prisma.criteriaRecord.deleteMany).toHaveBeenCalledWith({
         where: { roundId: 'round-1' },
       });
-      expect(contextEvents.cancelled).toHaveBeenCalledWith('room-1', 1);
+      expect(contextEvents.cancelled).toHaveBeenCalledWith('room-1', 1, 'round-1', 0);
     });
   });
 

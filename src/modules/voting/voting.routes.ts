@@ -1,5 +1,6 @@
 import { Router } from 'express';
 
+import { roundNotVoting } from '../../common/errors.js';
 import {
   type AuthenticatedVotingRequest,
   requireCurrentRoundParticipant,
@@ -20,7 +21,14 @@ votingRouter.get(
   requireCurrentRoundParticipant,
   async (req, res, next) => {
     try {
-      const { round, participant } = (req as AuthenticatedVotingRequest).votingContext!;
+      const { round, participant, room } = (req as AuthenticatedVotingRequest).votingContext!;
+      if (round.phase === 'CANCELLED') {
+        throw roundNotVoting({
+          roundId: round.id,
+          phase: round.phase,
+          roomStateVersion: room.stateVersion,
+        });
+      }
       const result = await loadVotingEntry(round, participant.id);
       res.status(200).json(result);
     } catch (err) {
@@ -39,7 +47,14 @@ votingRouter.get(
   requireCurrentRoundParticipant,
   async (req, res, next) => {
     try {
-      const { round } = (req as AuthenticatedVotingRequest).votingContext!;
+      const { round, room } = (req as AuthenticatedVotingRequest).votingContext!;
+      if (round.phase === 'CANCELLED') {
+        throw roundNotVoting({
+          roundId: round.id,
+          phase: round.phase,
+          roomStateVersion: room.stateVersion,
+        });
+      }
       const status = await loadVotingRosterSnapshot(round.id);
       res.status(200).json(status);
     } catch (err) {

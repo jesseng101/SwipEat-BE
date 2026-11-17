@@ -117,7 +117,14 @@ export function buildContextStatus(
 
   const collecting = round.phase === 'COLLECTING';
   return {
-    round: { roundNo: round.roundNo, phase: round.phase, startedAt: round.startedAt },
+    round: {
+      roundId: round.roundId,
+      roundNo: round.roundNo,
+      phase: round.phase,
+      startedAt: round.startedAt,
+      previousRoundId: round.previousRoundId ?? null,
+      roomStateVersion: round.roomStateVersion,
+    },
     participants: rows,
     totalCount,
     submittedCount,
@@ -158,7 +165,14 @@ export function buildContextState(input: {
   }
   const waitingReason = me.inRound ? null : (me.waitingReason ?? 'JOINED_DURING_ROUND');
   return {
-    round: { roundNo: round.roundNo, phase: round.phase, startedAt: round.startedAt },
+    round: {
+      roundId: round.roundId,
+      roundNo: round.roundNo,
+      phase: round.phase,
+      startedAt: round.startedAt,
+      previousRoundId: round.previousRoundId ?? null,
+      roomStateVersion: round.roomStateVersion,
+    },
     me: {
       ...base,
       inRound: me.inRound,

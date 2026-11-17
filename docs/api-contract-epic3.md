@@ -2,7 +2,7 @@
 
 |              |                                                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.2.5 – 16 Nov 2026                                                                                                                                          |
+| **Version**  | v0.3.0 – 17 Nov 2026                                                                                                                                          |
 | **Scope**    | EPIC 3 – Locked Deck Delivery, Voting Entry, Ballot Submission & Status Recovery, Roster Vote Status, Real-time Status / Terminal Events                      |
 | **Based on** | Epic 3 Requirement Specification **v1.2** (Final – BA Approved, 03 Nov 2026; file `SwipEat_Epic_3_Requirement_Specification_v2.docx`)                         |
 | **Extends**  | [`api-contract-epic2.md`](api-contract-epic2.md) and [`api-contract.md`](api-contract.md) – conventions, Bearer auth, room availability, error response shape |
@@ -102,7 +102,8 @@ New codes for EPIC 3:
 | HTTP    | Code                         | Meaning / Trigger                                                                                                                                 | Spec Ref                            |
 | ------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | **403** | `NOT_ROUND_PARTICIPANT`      | Caller is a room member but a late joiner or excluded from the current round. No deck data leaked                                                 | BR-02, FR-02, VE-01, AC-01.2        |
-| **409** | `ROUND_NOT_READY`            | The active round is not in the voting phase (`DECK_READY`), e.g. still collecting criteria / generating                                           | BR-01, FR-01                        |
+| **409** | `ROUND_NOT_READY`            | The active round is not in the voting phase (e.g. still collecting criteria / generating; pre-voting)                                              | BR-01, FR-01                        |
+| **409** | `ROUND_NOT_VOTING`           | New ballot submitted after round left `VOTING` (e.g. `FINALIZING`, `TIE_ROULETTE`, `RESOLVED`, `NO_POSITIVE`, `CANCELLED`). Includes snapshot     | AB#120, E4-T23                      |
 | **409** | `DECK_INVALID`               | Locked deck is missing, empty (0 places), > 20 places, size mismatch or has duplicate place IDs – upstream EPIC 2 error, no vote recorded         | FR-31, VE-03, VE-23, AC-01.3        |
 | **409** | `DECK_MISMATCH`              | Submitted `roundId` / `deckId` / `deckVersion` is not the active locked deck of the current round (e.g. stale tab from a previous round)          | BR-13, FR-28, VE-11                 |
 | **409** | `ALREADY_SUBMITTED_CONFLICT` | Participant already has an accepted ballot for this round and the new request has **different** normalized choices or Super Like. Not overwritten | BR-16, FR-25, FR-40, VE-17, AC-08.7 |
@@ -114,15 +115,15 @@ Successful outcomes (not errors) of `POST /voting/ballot`: `201 ACCEPTED`, `200 
 
 ### 3.1 Check order for every EPIC 3 endpoint
 
-One shared guard (`requireVotingParticipant`, T04) – the same order everywhere so QA can predict the code:
+One shared guard (`requireVotingParticipant`, T04 / E4-T23) – the same order everywhere so QA can predict the code:
 
 1. `INVALID_ROOM_CODE` (path)
 2. `INVALID_SESSION` → `NOT_A_PARTICIPANT` (token)
 3. `ROOM_CLOSED` → `ROOM_EXPIRED` (EPIC 1 `assertRoomAvailable`)
-4. `CONTEXT_NOT_STARTED` (no non-cancelled round) → `ROUND_NOT_READY` (phase not allowed for this endpoint, see each endpoint)
+4. `CONTEXT_NOT_STARTED` (no round) → `ROUND_NOT_READY` (pre-voting phase like `COLLECTING` / `NO_MATCH`)
 5. `NOT_ROUND_PARTICIPANT` (no `round_participants` row, or `excluded = true`)
 6. `DECK_INVALID` (deck integrity, FR-31)
-7. Endpoint-specific checks (§4.3.3 for the ballot)
+7. Endpoint-specific checks (§4.3.3 for the ballot; post-voting ballot submission checks `ROUND_NOT_VOTING` with snapshot)
 
 ### 3.2 VE-01…VE-26 → contract
 
@@ -159,14 +160,14 @@ One shared guard (`requireVotingParticipant`, T04) – the same order everywhere
 
 ## 4. Endpoints
 
-| #   | Method & path                           | Allowed phases                 | Status |
-| --- | --------------------------------------- | ------------------------------ | ------ |
-| 4.1 | `GET /rooms/:roomCode/voting`           | `DECK_READY`                   | ✅     |
-| 4.2 | `GET /rooms/:roomCode/voting/status`    | `DECK_READY` (+ EPIC 4 phases) | ✅     |
-| 4.3 | `POST /rooms/:roomCode/voting/ballot`   | `DECK_READY`                   | ✅     |
-| 4.4 | `GET /rooms/:roomCode/voting/ballot/me` | `DECK_READY` (+ EPIC 4 phases) | ✅     |
+| #   | Method & path                           | Allowed phases                                                      | Status |
+| --- | --------------------------------------- | ------------------------------------------------------------------- | ------ |
+| 4.1 | `GET /rooms/:roomCode/voting`           | `VOTING` (+ `FINALIZING`, `TIE_ROULETTE`, `RESOLVED`, `NO_POSITIVE`) | ✅     |
+| 4.2 | `GET /rooms/:roomCode/voting/status`    | `VOTING`, `FINALIZING`, `TIE_ROULETTE`, `RESOLVED`, `NO_POSITIVE`   | ✅     |
+| 4.3 | `POST /rooms/:roomCode/voting/ballot`   | `VOTING` only (new ballots); equivalent retry accepted across phases| ✅     |
+| 4.4 | `GET /rooms/:roomCode/voting/ballot/me` | `VOTING`, `FINALIZING`, `TIE_ROULETTE`, `RESOLVED`, `NO_POSITIVE`   | ✅     |
 
-"EPIC 4 phases" = agreement on post-`DECK_READY` Epic 4 phases (e.g. tallying / results) is pending between teams. Until formal agreement, allowed phases are locked to `DECK_READY` only (`ALLOWED_VOTING_PHASES = ['DECK_READY']`). Both `assertDeckIntegrity` and `authenticateVotingParticipant` share this constant. When the Epic 4 contract lands, `ALLOWED_VOTING_PHASES` will be extended for §4.2 and §4.4 so a submitted participant can recover their status on the Waiting screen without receiving `409 DECK_INVALID` or `409 ROUND_NOT_READY`.
+**Lifecycle note (E4-T23 / AB#120)**: Generating and saving a deck transitions the round to `VOTING` atomically while emitting `deck:ready`. `DECK_READY` is never externally persisted as the final voting phase. Status and ballot recovery endpoints (§4.1, §4.2, §4.4) remain readable across post-voting phases (`FINALIZING`, `TIE_ROULETTE`, `RESOLVED`, `NO_POSITIVE`) so participants can refresh or recover their submitted state during results and tiebreaks without errors. If the latest round was `CANCELLED`, GET endpoints reject with `409 ROUND_NOT_VOTING`. `POST /rooms/:roomCode/voting/ballot` accepts **new** ballots only during `VOTING`; late new ballots return `409 ROUND_NOT_VOTING` with an authoritative snapshot `{ roundId, phase, roomStateVersion }`. Equivalent resubmissions of already accepted ballots continue to return `200 ALREADY_ACCEPTED` even if the round phase has advanced.
 
 ### 4.1. GET `/rooms/:roomCode/voting` – Voting Entry (T04, FR-01…FR-05, FR-31, FR-32)
 
@@ -378,16 +379,34 @@ An **all-Pass ballot with `superLikePlaceId: null` is valid** (BR-31, AC-08.4, D
 
 `acceptedBallot` is the caller's own ballot – it is never returned to anyone else.
 
+**`409 ROUND_NOT_VOTING`** – a new ballot is submitted after the round has left `VOTING` (e.g. `FINALIZING`, `TIE_ROULETTE`, `RESOLVED`, `NO_POSITIVE`, or `CANCELLED`). Includes an authoritative snapshot of the round:
+
+```json
+{
+  "error": {
+    "code": "ROUND_NOT_VOTING",
+    "message": "Round is no longer accepting votes.",
+    "round": {
+      "roundId": "5e1d7c3a-0b2f-4c8e-9d61-0123456789ab",
+      "phase": "FINALIZING",
+      "roomStateVersion": 3
+    }
+  }
+}
+```
+
 #### 4.3.3 Validation order and `details[].rule`
 
-After the guard (§3.1 steps 1–6):
+After the guard (§3.1 steps 1–6), executed inside a room → round row-locking transaction:
 
 1. **Shape** → `400 VALIDATION_ERROR` (`details[].rule`: `required`, `invalid_type`, `unsupported_value` for a `decision` other than `LIKE`/`PASS`, `unknown_field`, `too_many` for > 20 choices).
 2. **Deck identity** → `409 DECK_MISMATCH` when `roundId` / `deckId` / `deckVersion` ≠ active locked deck (`details[].field` = the mismatching field).
 3. **Existing accepted ballot** for `(roundId, participantId)` – checked before content rules so a locked participant always sees the locked outcome (FR-40):
-   - normalized hash equal → `200 ALREADY_ACCEPTED`
-   - otherwise (including an invalid payload) → `409 ALREADY_SUBMITTED_CONFLICT`
-4. **Content** → `422 INVALID_BALLOT`, one `details[]` entry per problem, `field` = `choices` or `superLikePlaceId`:
+   - normalized hash equal → `200 ALREADY_ACCEPTED` (returns `200` even if round phase has progressed beyond `VOTING`)
+   - otherwise, if round phase ≠ `VOTING` → `409 ROUND_NOT_VOTING` with `error.round { roundId, phase, roomStateVersion }`
+   - otherwise (phase is `VOTING` with different ballot) → `409 ALREADY_SUBMITTED_CONFLICT`
+4. **Phase check**: if round phase ≠ `VOTING` → `409 ROUND_NOT_VOTING` with `error.round { roundId, phase, roomStateVersion }`.
+5. **Content** → `422 INVALID_BALLOT`, one `details[]` entry per problem, `field` = `choices` or `superLikePlaceId`:
 
    | `rule`               | When                                                         | Ref            |
    | -------------------- | ------------------------------------------------------------ | -------------- |
@@ -581,6 +600,7 @@ interface LocalVoteDraft {
 
 | Version | Date        | Changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v0.3.0  | 17 Nov 2026 | Epic 4 lifecycle alignment (E4-T23 / AB#120): atomic deck commit to `VOTING`; `DECK_READY` is transient and never externally persisted as final voting phase; `409 ROUND_NOT_VOTING` with `{ roundId, phase, roomStateVersion }` snapshot for late new ballots; equivalent ballot retry preserved as `200 ALREADY_ACCEPTED` across post-voting phases; status/ballot GET recovery extended to `FINALIZING`, `TIE_ROULETTE`, `RESOLVED`, `NO_POSITIVE`; rejects `CANCELLED` with `409 ROUND_NOT_VOTING`.                                                                                                                                                                                                                          |
 | v0.2.5  | 16 Nov 2026 | TD-5 closed: BA FINAL (Epic 4 spec v1.0, 7 Nov 2026) says a submitted ballot stays counted after the voter leaves or times out; Epic 4 tally includes `participant_id IS NULL` ballots. Docs only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | v0.2.4  | 16 Nov 2026 | §5.2: corrected the `ELIGIBILITY_LOST` trigger. A voluntary leave delivers `session:ended` (`LEFT`) to every tab of the leaver, not `voting:terminated`; `ELIGIBILITY_LOST` is for timeout / removal. Documented by the E3-T16 test suite (PR #42). Docs only, no behaviour change.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | v0.2.3  | 12 Nov 2026 | T07: `voting:terminated` ✅ (`ELIGIBILITY_LOST` wired to leave/timeout; round-wide emitter for `ROUND_CANCELLED` / `ROUND_ADVANCED` without a caller until Epic 4); ballot insert re-checks room, round and eligibility under the room lock (Task 97).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
