@@ -4,6 +4,8 @@
 import { Router } from 'express';
 import { invalidSession } from '../../common/errors.js';
 import { extractBearerToken, parseRoomCode } from '../../common/http.js';
+import { prisma } from '../../lib/prisma.js';
+import { attachRematchSupplement } from '../rematch/rematch.supplement.js';
 import { buildContextOptions } from './context.options.js';
 import {
   authenticateParticipant,
@@ -115,6 +117,7 @@ contextRouter.get('/rooms/:roomCode/context/state', async (req, res) => {
   const { room, participant } = await authenticateParticipant(roomCode, token);
   const activeRound = await findActiveRound(room.id);
   const state = await loadContextState(room, participant, activeRound);
+  const enriched = await attachRematchSupplement(prisma, activeRound, state);
 
-  res.status(200).json(state);
+  res.status(200).json(enriched);
 });

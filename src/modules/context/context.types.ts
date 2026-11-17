@@ -4,6 +4,8 @@
 // Allowed values are listed in docs/place-data-decision.md §4; the runtime lists live in
 // src/config/constants.ts (T03).
 
+import type { RematchRequestDto } from '../rematch/rematch.types.js';
+
 // Mirrors the Prisma RoundPhase enum (Epic 2 to 4). FINALIZING and TIE_ROULETTE are internal
 // to the finalization transaction; RESOLVED, NO_POSITIVE and CANCELLED are terminal.
 export type RoundPhase =
@@ -198,6 +200,10 @@ export interface ContextStateDto {
   myCriteria: MyCriteriaDto | null;
   /** Only when inRound and phase = DECK_READY */
   deck: MasterDeckDto | null;
+  /** Additive Epic 4 supplemental state (matches Group B's Epic4StateDto.rematchRequest seam) */
+  epic4?: {
+    rematchRequest: RematchRequestDto | null;
+  } | null;
 }
 
 // ─── Socket.IO (§8) ──────────────────────────────────────────────────────────

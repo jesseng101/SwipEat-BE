@@ -124,11 +124,14 @@ function validateConfirmBody(body: unknown): void {
     throw validationError([{ field: 'confirm', rule: 'invalid_type' }]);
   }
   const candidate = body as { confirm?: unknown };
-  if (candidate.confirm === undefined || candidate.confirm === false) {
+  if (!('confirm' in candidate) || candidate.confirm === undefined) {
     throw confirmationRequired();
   }
   if (typeof candidate.confirm !== 'boolean') {
     throw validationError([{ field: 'confirm', rule: 'invalid_type' }]);
+  }
+  if (candidate.confirm === false) {
+    throw validationError([{ field: 'confirm', rule: 'must_be_true' }]);
   }
 }
 
@@ -334,6 +337,9 @@ export async function startRematch(
       throw notHost();
     }
 
+    // Validate confirm before treating a COLLECTING rematch replay as idempotent
+    validateConfirmBody(body);
+
     // Idempotent replay: double click / second Host tab seeing the newly created COLLECTING rematch
     if (round.phase === 'COLLECTING' && round.previousRoundId !== null) {
       return {
@@ -353,8 +359,6 @@ export async function startRematch(
         roomStateVersion: dbRoom.stateVersion,
       });
     }
-
-    validateConfirmBody(body);
 
     const currentParticipants = await tx.participant.findMany({
       where: { roomId: dbRoom.id },

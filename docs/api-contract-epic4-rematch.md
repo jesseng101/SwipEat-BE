@@ -52,13 +52,13 @@ interface RematchRequestDto {
 ## 3. Start Rematch – `POST /api/v1/rooms/:roomCode/rematch/start` 🔒 (E4-T12)
 
 - **Who:** Current Host only (may be outside the previous round's roster). Works with a `PENDING` request (marks it `ACCEPTED`), with no request (direct start), or after a `DECLINED` request (direct start).
-- **Body:** `{ "confirm": true }` (`409 CONFIRMATION_REQUIRED` if missing/false; `400 VALIDATION_ERROR` if non-boolean or non-object).
+- **Body:** `{ "confirm": true }` (missing `confirm` -> `409 CONFIRMATION_REQUIRED`; `confirm: false` or non-boolean/non-object -> `400 VALIDATION_ERROR`). Validated before idempotent replay.
 - **Preconditions (under room -> round `FOR UPDATE` lock):**
   1. Caller is current Host (`403 NOT_HOST`).
   2. Room is `ACTIVE` and not expired (`410 ROOM_CLOSED` / `ROOM_EXPIRED`).
-  3. Idempotent replay: latest round is already `COLLECTING` with `previousRoundId !== null` -> `200` with existing `ContextStateDto` (no new round, no version bump, no event).
-  4. Latest round is `RESOLVED` or `NO_POSITIVE` (`409 INVALID_PHASE`, including `CANCELLED` which is never treated as rematch).
-  5. `confirm === true` (`409 CONFIRMATION_REQUIRED`).
+  3. Body validation (`confirm` missing -> `409 CONFIRMATION_REQUIRED`; `confirm: false` or non-boolean -> `400 VALIDATION_ERROR`).
+  4. Idempotent replay: latest round is already `COLLECTING` with `previousRoundId !== null` -> `200` with existing `ContextStateDto` (no new round, no version bump, no event).
+  5. Latest round is `RESOLVED` or `NO_POSITIVE` (`409 INVALID_PHASE`, including `CANCELLED` which is never treated as rematch).
   6. `>= 3` current room participants (`409 NOT_ENOUGH_PARTICIPANTS`).
 - **New round creation:**
   - `roundNo = prior.roundNo + 1`, `phase = COLLECTING`, `previousRoundId = prior.id`.
@@ -79,3 +79,14 @@ interface RematchRequestDto {
 | `context:started`   | `{ status: ContextStatusDto }` (with `roundId`, `previousRoundId`, `roomStateVersion`) | `201` created on `/rematch/start`                         |
 
 No result data is ever carried by rematch events. `requestedByParticipantId` is `null` if the requester departed before decline.
+
+---
+
+## 5. Supplementary State on `GET /api/v1/rooms/:roomCode/context/state`
+
+`GET /api/v1/rooms/:roomCode/context/state` includes the additive `epic4.rematchRequest` field (`RematchRequestDto | null`):
+
+- When the active round is `RESOLVED` or `NO_POSITIVE`, returns the latest `RematchRequest` for that round (`PENDING` or `DECLINED`, or `null` if none).
+- When the active round is `COLLECTING` with `previousRoundId !== null`, returns the latest `RematchRequest` for `previousRoundId` (`ACCEPTED` or `DECLINED`, or `null` if none).
+- Survives page refresh, Host transfer, and requester departure (`requestedByParticipantId: null`).
+- `GET /api/v1/rooms/:roomCode/round/result` never includes `rematchRequest` (strict 12-key §9.1 payload).

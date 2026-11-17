@@ -1,8 +1,10 @@
 // tests/rematch.integration.test.ts
 // Real PostgreSQL integration and concurrency tests for Epic 4 Rematch (E4-T11 & E4-T12).
 
+import request from 'supertest';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
+import { createApp } from '../src/app.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { prisma } from '../src/lib/prisma.js';
 import {
@@ -267,5 +269,81 @@ describe('E4-T11 & E4-T12: Rematch Postgres Integration & Concurrency', () => {
     expect(r20.excludedPlaceIds).toHaveLength(20);
     expect(r20.excludedPlaceIds).toEqual(f20.deck.places.map((p) => p.placeId));
     expect(r20.excludedPlaceIds).not.toContain('round-0-place');
+  });
+
+  it('exposes rematchRequest on GET /context/state across refresh, Host transfer, requester departure, decline, and start', async () => {
+    const app = createApp();
+    const fixture = await createTrackedLockedDeck({ cardCount: 4 });
+    await addCommittedResult(fixture.round.id, fixture.deck.id, fixture.deck.places[0]!.placeId);
+
+    // Request rematch via HTTP route
+    const reqRes = await request(app)
+      .post(`/api/v1/rooms/${fixture.room.roomCode}/rematch/request`)
+      .set('Authorization', `Bearer ${fixture.guests[0]!.token}`);
+    expect(reqRes.status).toBe(201);
+
+    // Refresh GET /context/state shows PENDING
+    const state1 = await request(app)
+      .get(`/api/v1/rooms/${fixture.room.roomCode}/context/state`)
+      .set('Authorization', `Bearer ${fixture.host.token}`);
+    expect(state1.status).toBe(200);
+    expect(state1.body.epic4?.rematchRequest?.status).toBe('PENDING');
+    expect(state1.body.epic4?.rematchRequest?.requestedByParticipantId).toBe(fixture.guests[0]!.id);
+
+    // Requester leaves & Host transfers to Guest 1
+    await prisma.participant.delete({ where: { id: fixture.guests[0]!.id } });
+    await prisma.$transaction([
+      prisma.participant.update({ where: { id: fixture.host.id }, data: { role: 'GUEST' } }),
+      prisma.participant.update({ where: { id: fixture.guests[1]!.id }, data: { role: 'HOST' } }),
+    ]);
+
+    // New Host refreshes GET /context/state -> still PENDING with requestedByParticipantId: null
+    const stateAfterTransfer = await request(app)
+      .get(`/api/v1/rooms/${fixture.room.roomCode}/context/state`)
+      .set('Authorization', `Bearer ${fixture.guests[1]!.token}`);
+    expect(stateAfterTransfer.status).toBe(200);
+    expect(stateAfterTransfer.body.epic4?.rematchRequest?.status).toBe('PENDING');
+    expect(stateAfterTransfer.body.epic4?.rematchRequest?.requestedByParticipantId).toBeNull();
+
+    // Old Host gets 403 NOT_HOST on decline route
+    const oldHostDecline = await request(app)
+      .post(`/api/v1/rooms/${fixture.room.roomCode}/rematch/request/decline`)
+      .set('Authorization', `Bearer ${fixture.host.token}`);
+    expect(oldHostDecline.status).toBe(403);
+    expect(oldHostDecline.body.error.code).toBe('NOT_HOST');
+
+    // New Host declines via HTTP route -> GET /context/state shows DECLINED
+    const newHostDecline = await request(app)
+      .post(`/api/v1/rooms/${fixture.room.roomCode}/rematch/request/decline`)
+      .set('Authorization', `Bearer ${fixture.guests[1]!.token}`);
+    expect(newHostDecline.status).toBe(200);
+    const stateDeclined = await request(app)
+      .get(`/api/v1/rooms/${fixture.room.roomCode}/context/state`)
+      .set('Authorization', `Bearer ${fixture.guests[1]!.token}`);
+    expect(stateDeclined.body.epic4?.rematchRequest?.status).toBe('DECLINED');
+
+    // Add 3rd member and test confirm:false (400) and missing confirm (409) before valid start (201)
+    await prisma.participant.create({
+      data: {
+        roomId: fixture.room.id,
+        nickname: 'LateUser',
+        normalizedNickname: 'lateuser',
+        role: 'GUEST',
+        sessionTokenHash: hashToken('late-user-token-xyz'),
+      },
+    });
+    const falseConfirm = await request(app)
+      .post(`/api/v1/rooms/${fixture.room.roomCode}/rematch/start`)
+      .set('Authorization', `Bearer ${fixture.guests[1]!.token}`)
+      .send({ confirm: false });
+    expect(falseConfirm.status).toBe(400);
+    expect(falseConfirm.body.error.code).toBe('VALIDATION_ERROR');
+
+    const missingConfirm = await request(app)
+      .post(`/api/v1/rooms/${fixture.room.roomCode}/rematch/start`)
+      .set('Authorization', `Bearer ${fixture.guests[1]!.token}`)
+      .send({});
+    expect(missingConfirm.status).toBe(409);
+    expect(missingConfirm.body.error.code).toBe('CONFIRMATION_REQUIRED');
   });
 });

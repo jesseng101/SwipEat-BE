@@ -2,8 +2,10 @@
 // Unit and mocked-transaction tests for Epic 4 Rematch (E4-T11 & E4-T12).
 
 import type { Participant, PrismaClient, RematchRequest, Room, Round } from '@prisma/client';
+import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createApp } from '../../app.js';
 import { AppError } from '../../common/errors.js';
 import { hashToken } from '../../lib/crypto.js';
 import type { ContextStateDto } from '../context/context.types.js';
@@ -12,6 +14,7 @@ import { getIo } from '../lobby/lobby.gateway.js';
 import { rematchEvents } from './rematch.events.js';
 import { toRematchRequestDto } from './rematch.mapper.js';
 import { declineRematchRequest, requestRematch, startRematch } from './rematch.service.js';
+import { attachRematchSupplement } from './rematch.supplement.js';
 
 vi.mock('../lobby/lobby.gateway.js', () => ({
   getIo: vi.fn(),
@@ -788,5 +791,124 @@ describe('E4-T12: startRematch', () => {
         requestedByParticipantId: null,
       }),
     ).not.toThrow();
+  });
+
+  it('rejects confirm:false with 400 VALIDATION_ERROR on RESOLVED and before COLLECTING rematch replay', async () => {
+    const participants = threeParticipants();
+    const resolvedState: MockDbState = {
+      room: makeRoom(),
+      participants,
+      rounds: [makeRound({ phase: 'RESOLVED' })],
+      rematchRequests: [],
+      roundParticipantCreateManyCalls: [],
+    };
+    await expect(
+      startRematch(
+        'ABC123',
+        HOST_TOKEN,
+        { confirm: false },
+        { prismaClient: createMockPrisma(resolvedState).client, now: () => NOW },
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', httpStatus: 400 });
+
+    const replayState: MockDbState = {
+      room: makeRoom(),
+      participants,
+      rounds: [
+        makeRound({ id: 'round-1', roundNo: 1, phase: 'RESOLVED' }),
+        makeRound({ id: 'round-2', roundNo: 2, phase: 'COLLECTING', previousRoundId: 'round-1' }),
+      ],
+      rematchRequests: [],
+      roundParticipantCreateManyCalls: [],
+    };
+    await expect(
+      startRematch(
+        'ABC123',
+        HOST_TOKEN,
+        { confirm: false },
+        { prismaClient: createMockPrisma(replayState).client, now: () => NOW },
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', httpStatus: 400 });
+
+    await expect(
+      startRematch(
+        'ABC123',
+        HOST_TOKEN,
+        {},
+        { prismaClient: createMockPrisma(replayState).client, now: () => NOW },
+      ),
+    ).rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED', httpStatus: 409 });
+  });
+
+  it('attachRematchSupplement exposes PENDING, DECLINED, ACCEPTED and nullable requester without leaking decidedBy', async () => {
+    const participants = threeParticipants();
+    const baseState = makeContextState(makeRound({ phase: 'RESOLVED' }), participants);
+
+    const pendingDb = {
+      rematchRequest: {
+        findFirst: vi.fn(async () =>
+          makeRematchReq({ status: 'PENDING', requestedByParticipantId: null }),
+        ),
+      },
+    } as unknown as PrismaClient;
+
+    const withPending = await attachRematchSupplement(
+      pendingDb,
+      makeRound({ phase: 'RESOLVED' }),
+      baseState,
+    );
+    expect(withPending.epic4?.rematchRequest).toEqual({
+      requestId: 'req-1',
+      roundId: 'round-1',
+      status: 'PENDING',
+      requestedByParticipantId: null,
+      createdAt: NOW.toISOString(),
+      decidedAt: null,
+    });
+
+    const acceptedDb = {
+      rematchRequest: {
+        findFirst: vi.fn(async ({ where }: { where: { roundId: string } }) => {
+          expect(where.roundId).toBe('round-1');
+          return makeRematchReq({
+            status: 'ACCEPTED',
+            decidedAt: NOW,
+            decidedByParticipantId: 'part-host',
+          });
+        }),
+      },
+    } as unknown as PrismaClient;
+
+    const collectingRematch = makeRound({
+      id: 'round-2',
+      roundNo: 2,
+      phase: 'COLLECTING',
+      previousRoundId: 'round-1',
+    });
+    const withAccepted = await attachRematchSupplement(acceptedDb, collectingRematch, baseState);
+    expect(withAccepted.epic4?.rematchRequest?.status).toBe('ACCEPTED');
+    expect(
+      (withAccepted.epic4?.rematchRequest as unknown as Record<string, unknown>)
+        .decidedByParticipantId,
+    ).toBeUndefined();
+  });
+
+  it('route-level Express errorHandler catches rejected AppErrors on rematch routes', async () => {
+    const app = createApp();
+
+    const r1 = await request(app).post('/api/v1/rooms/ABC123/rematch/request');
+    expect(r1.status).toBe(401);
+    expect(r1.body.error.code).toBe('INVALID_SESSION');
+
+    const r2 = await request(app).post('/api/v1/rooms/ABC123/rematch/request/decline');
+    expect(r2.status).toBe(401);
+    expect(r2.body.error.code).toBe('INVALID_SESSION');
+
+    const r3 = await request(app)
+      .post('/api/v1/rooms/INVALID!/rematch/start')
+      .set('Authorization', 'Bearer some-token')
+      .send({ confirm: true });
+    expect(r3.status).toBe(400);
+    expect(r3.body.error.code).toBe('INVALID_ROOM_CODE');
   });
 });
