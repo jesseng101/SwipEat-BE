@@ -59,13 +59,19 @@ export function createDeckNotifier(roomId: string): DeckNotifier {
           .emit('deck:no-match', { status: await status() });
       });
     },
-    failed(roundNo) {
+    failed(roundNo, code = 'GENERATION_FAILED') {
       safely('deck:failed', () => {
         getIo()
           .to(room())
           .emit('deck:failed', {
             roundNo,
-            error: { code: 'GENERATION_FAILED', message: 'Could not generate the deck.' },
+            error: {
+              code,
+              message:
+                code === 'CATALOG_UNAVAILABLE'
+                  ? 'Place data is not available right now.'
+                  : 'Could not generate the deck.',
+            },
           });
       });
     },

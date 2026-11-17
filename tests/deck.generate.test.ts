@@ -232,6 +232,23 @@ describe('generate under failure and races (T16)', () => {
     expect(retry.status).toBe(201);
   });
 
+  it('empty place catalog: 503 CATALOG_UNAVAILABLE, no No Match recorded, same input retries', async () => {
+    const { room, host } = await readyRoom(3);
+    vi.spyOn(prismaDeckStore, 'loadCandidates').mockResolvedValueOnce([]);
+    vi.spyOn(prismaDeckStore, 'catalogIsEmpty').mockResolvedValueOnce(true);
+    const failed = await generate(room.roomCode, host);
+    expect(failed.status).toBe(503);
+    expect(failed.body.error.code).toBe('CATALOG_UNAVAILABLE');
+
+    const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
+    expect(round.phase).toBe('COLLECTING');
+    expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(0);
+
+    // Data is back (the mocks were single-use): the unchanged criteria generate a deck.
+    const retry = await generate(room.roomCode, host);
+    expect(retry.status).toBe(201);
+  });
+
   it('a participant leaving between the read and the save does not block the deck', async () => {
     const { room, host, guests } = await readyRoom(4);
     duringCompute(async () => {

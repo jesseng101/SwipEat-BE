@@ -33,6 +33,7 @@ export type ErrorCode =
   | 'GENERATION_IN_PROGRESS'
   | 'NO_MATCHING_PLACES'
   | 'GENERATION_FAILED'
+  | 'CATALOG_UNAVAILABLE'
   | 'NOT_ROUND_PARTICIPANT'
   | 'DECK_INVALID'
   | 'ROUND_NOT_READY'
@@ -138,6 +139,13 @@ export const noMatchingPlaces = () =>
   new AppError('NO_MATCHING_PLACES', 422, 'No place matches everyone in the group.');
 export const generationFailed = () =>
   new AppError('GENERATION_FAILED', 503, 'Could not generate the deck. Please try again.');
+
+export const catalogUnavailable = () =>
+  new AppError(
+    'CATALOG_UNAVAILABLE',
+    503,
+    'Place data is not available right now. Please try again later.',
+  );
 
 // EPIC 3 (API contract Epic 3 / Task 86 & 101)
 export const notRoundParticipant = () =>
