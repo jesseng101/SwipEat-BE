@@ -4,7 +4,19 @@
 // Allowed values are listed in docs/place-data-decision.md §4; the runtime lists live in
 // src/config/constants.ts (T03).
 
-export type RoundPhase = 'COLLECTING' | 'GENERATING' | 'NO_MATCH' | 'DECK_READY' | 'CANCELLED';
+// Mirrors the Prisma RoundPhase enum (Epic 2 to 4). FINALIZING and TIE_ROULETTE are internal
+// to the finalization transaction; RESOLVED, NO_POSITIVE and CANCELLED are terminal.
+export type RoundPhase =
+  | 'COLLECTING'
+  | 'GENERATING'
+  | 'NO_MATCH'
+  | 'DECK_READY'
+  | 'VOTING'
+  | 'FINALIZING'
+  | 'TIE_ROULETTE'
+  | 'RESOLVED'
+  | 'NO_POSITIVE'
+  | 'CANCELLED';
 
 export type RadiusKm = 1 | 3 | 5 | 10 | 15;
 export type Budget = 'NO_PREFERENCE' | 'BUDGET' | 'MODERATE' | 'PREMIUM';

@@ -96,6 +96,7 @@ const MOCK_ROUND: Round = {
   excludedPlaceIds: [],
   lastNoMatchFingerprint: null,
   includedLockedAt: new Date(),
+  previousRoundId: null,
 };
 
 describe('Voting Service (E3-T04 & E3-T06)', () => {
