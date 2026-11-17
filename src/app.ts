@@ -7,6 +7,7 @@ import { contextRouter } from './modules/context/context.routes.js';
 import { deckRouter } from './modules/deck/deck.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { lobbyRouter } from './modules/lobby/lobby.routes.js';
+import { rematchRouter } from './modules/rematch/rematch.routes.js';
 import { roomRouter } from './modules/room/room.routes.js';
 import { votingRouter } from './modules/voting/voting.routes.js';
 
@@ -29,6 +30,7 @@ export function createApp(): Express {
   api.use(roomRouter);
   api.use(lobbyRouter);
   api.use(votingRouter);
+  api.use(rematchRouter);
   app.use('/api/v1', api);
 
   app.use(notFoundHandler);

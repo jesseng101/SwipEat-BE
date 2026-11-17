@@ -38,7 +38,11 @@ export type ErrorCode =
   | 'ROUND_NOT_READY'
   | 'ALREADY_SUBMITTED_CONFLICT'
   | 'DECK_MISMATCH'
-  | 'INVALID_BALLOT';
+  | 'INVALID_BALLOT'
+  // EPIC 4 (Rematch & Lifecycle seam)
+  | 'INVALID_PHASE'
+  | 'REMATCH_ALREADY_DECLINED'
+  | 'NO_OPEN_REMATCH_REQUEST';
 
 export interface ErrorDetail {
   field: string;
@@ -166,3 +170,25 @@ export const deckMismatch = (fields: string[]) =>
   );
 export const invalidBallot = (details: ErrorDetail[]) =>
   new AppError('INVALID_BALLOT', 422, 'The ballot is not a valid, complete ballot.', details);
+
+// EPIC 4 (API contract Epic 4 – Rematch & Lifecycle seam)
+export interface RoundSnapshot {
+  roundId: string;
+  phase: string;
+  roomStateVersion: number;
+}
+
+export const invalidPhase = (
+  round: RoundSnapshot,
+  message = 'The round is not in the expected phase for this action.',
+) =>
+  new AppError('INVALID_PHASE', 409, message, [{ field: 'phase', rule: round.phase }], {
+    round,
+  });
+
+export const rematchAlreadyDeclined = (message = 'Rematch was already declined for this round.') =>
+  new AppError('REMATCH_ALREADY_DECLINED', 409, message);
+
+export const noOpenRematchRequest = (
+  message = 'There is no open rematch request for this round.',
+) => new AppError('NO_OPEN_REMATCH_REQUEST', 409, message);
