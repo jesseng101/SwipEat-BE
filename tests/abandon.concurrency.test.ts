@@ -267,6 +267,8 @@ describe('Abandon & Ballot Concurrency Suite (E4-T25, E4-T23, E4-T09)', () => {
             findUnique: vi.fn().mockResolvedValue(cancelledRound),
             update: updateRound,
           },
+          // The round reached voting (it has a locked deck), so replaying Abandon is idempotent.
+          masterDeck: { findUnique: vi.fn().mockResolvedValue({ id: 'deck-replay' }) },
         };
         return cb(tx);
       }),
