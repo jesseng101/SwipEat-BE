@@ -137,7 +137,17 @@ The `setLocked ∧ pendingCount > 0` term (v0.5.0, built in v0.5.1) follows BR-0
 BE: `src/modules/context/context.types.ts`. FE copies them into `src/api/types.ts` (EPIC 2 section).
 
 ```ts
-type RoundPhase = 'COLLECTING' | 'GENERATING' | 'NO_MATCH' | 'DECK_READY' | 'CANCELLED';
+type RoundPhase =
+  | 'COLLECTING'
+  | 'GENERATING'
+  | 'NO_MATCH'
+  | 'DECK_READY'
+  | 'VOTING'
+  | 'FINALIZING'
+  | 'TIE_ROULETTE'
+  | 'RESOLVED'
+  | 'NO_POSITIVE'
+  | 'CANCELLED';
 
 type RadiusKm = 1 | 3 | 5 | 10 | 15;
 type Budget = 'NO_PREFERENCE' | 'BUDGET' | 'MODERATE' | 'PREMIUM';
@@ -210,9 +220,12 @@ interface RoundParticipantStatusDto {
 }
 type BlockingReason = 'TOO_FEW_PARTICIPANTS' | 'NOT_ENOUGH_SUBMISSIONS' | 'NO_MATCH_UNCHANGED';
 interface RoundDto {
+  roundId: string;
   roundNo: number; // 1, 2, … per room
   phase: RoundPhase;
   startedAt: string;
+  previousRoundId?: string | null;
+  roomStateVersion: number;
 }
 interface ContextStatusDto {
   round: RoundDto;
@@ -300,8 +313,9 @@ Same shape and rules as EPIC 1 §5 (`{ error: { code, message, details? } }`; cl
 | 409  | `NOT_ENOUGH_PARTICIPANTS` | Start with < 3 room participants, or generate with < 3 round participants                                                                          | VE-01, AC-01.2, BR-37          |
 | 409  | `NOT_ENOUGH_SUBMISSIONS`  | Generate with < 3 submitted round participants, or – once the Included set is locked – while an Included Participant is not submitted              | VE-02, AC-04.4, BR-06, BR-34   |
 | 409  | `CONFIRMATION_REQUIRED`   | Generate while some roster members have not submitted and `proceedWithSubmittedOnly` is not `true`                                                 | FR-25, AC-04.3                 |
-| 409  | `DECK_ALREADY_FINALIZED`  | Start while the active round is `DECK_READY`                                                                                                       | BR-32, FR-03                   |
-| 409  | `CRITERIA_LOCKED`         | Save / submit while `GENERATING` or `DECK_READY`; cancel while `GENERATING` or `DECK_READY`                                                        | VE-08, VE-18, BR-15, AC-09.3   |
+| 409  | `DECK_ALREADY_FINALIZED`  | Start while the active round is `DECK_READY`, `VOTING`, `FINALIZING`, `TIE_ROULETTE`                                                               | BR-32, FR-03                   |
+| 409  | `REMATCH_REQUIRED`        | Plain Start while the latest round is `RESOLVED` or `NO_POSITIVE` (Host must use Rematch)                                                          | BR-22, FR-25                   |
+| 409  | `CRITERIA_LOCKED`         | Save / submit while `GENERATING` or `DECK_READY`; cancel while `GENERATING`, `DECK_READY`, `VOTING`, `FINALIZING`, `TIE_ROULETTE`                  | VE-08, VE-18, BR-15, AC-09.3   |
 | 409  | `CRITERIA_UNCHANGED`      | Generate while `NO_MATCH`, or with the same submitted values from the same Participants as the last no match (a reverted edit counts as unchanged) | VE-13, FR-40, AC-07.3          |
 | 409  | `GENERATION_IN_PROGRESS`  | Generate while the round is `GENERATING` – wait for `deck:*`. **Not a failure** (see below)                                                        | VE-15, BR-32, FR-37            |
 | 422  | `NO_MATCHING_PLACES`      | Generate found no eligible place. No deck saved, round → `NO_MATCH`                                                                                | VE-12, BR-33, AC-07.1          |
@@ -474,21 +488,23 @@ Body: none (`{}` accepted).
 | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------- |
 | No active round, Host, ≥ 3 room participants                                | `201` → `ContextStateDto` (new round, phase `COLLECTING`); broadcast `context:started` | AC-01.1                                  |
 | Active round `COLLECTING` / `GENERATING` / `NO_MATCH`                       | `200` → `ContextStateDto` of the existing round; nothing created or broadcast          | UC-01 alt. "concurrent equivalent start" |
-| Active round `DECK_READY`                                                   | `409 DECK_ALREADY_FINALIZED`                                                           | BR-32, FR-03                             |
+| Latest round was `CANCELLED`                                                | `201` → new round `roundNo = last + 1`, `excludedPlaceIds = []`                        | FR-42, AC-08.10                          |
+| Active round `DECK_READY` / `VOTING` / `FINALIZING` / `TIE_ROULETTE`        | `409 DECK_ALREADY_FINALIZED`                                                           | BR-32, FR-03                             |
+| Latest round was `RESOLVED` / `NO_POSITIVE`                                 | `409 REMATCH_REQUIRED` (`details: [{ field: "round", rule: "USE_REMATCH_START" }]`)    | BR-22, FR-25                             |
 | Guest                                                                       | `403 NOT_HOST`                                                                         | AC-01.3, VE-03                           |
 | < 3 room participants (grace period included, as EPIC 1 `participantCount`) | `409 NOT_ENOUGH_PARTICIPANTS`                                                          | AC-01.2, VE-01                           |
 
-Errors (order §5.1): `INVALID_ROOM_CODE`, `INVALID_SESSION`, `NOT_A_PARTICIPANT`, `ROOM_CLOSED`, `ROOM_EXPIRED`, `NOT_HOST`, `DECK_ALREADY_FINALIZED`, `NOT_ENOUGH_PARTICIPANTS`.
+Errors (order §5.1): `INVALID_ROOM_CODE`, `INVALID_SESSION`, `NOT_A_PARTICIPANT`, `ROOM_CLOSED`, `ROOM_EXPIRED`, `NOT_HOST`, `REMATCH_REQUIRED`, `DECK_ALREADY_FINALIZED`, `NOT_ENOUGH_PARTICIPANTS`.
 
-Behaviour (NFR-05): one transaction that locks the room row (`SELECT … FOR UPDATE`, like EPIC 1 join), re-reads the active round and the participants, creates round `roundNo = last + 1` with every current room participant in the Round Roster (BR-03, FR-04), and `excludedPlaceIds = []` (rematch hook, §7). Two Host tabs clicking at once → one `201`, one `200` with the same round. A join is serialized by the same lock: it lands either before (in the roster) or after (`WAITING`, §3.4).
+Behaviour (NFR-05): one transaction that locks the room row (`SELECT … FOR UPDATE`, like EPIC 1 join), re-reads the active round and the participants, creates round `roundNo = last + 1` with every current room participant in the Round Roster (BR-03, FR-04), and `excludedPlaceIds = []` (rematch hook, §7; normal start after CANCELLED always uses empty exclusions). Two Host tabs clicking at once → one `201`, one `200` with the same round. A join is serialized by the same lock: it lands either before (in the roster) or after (`WAITING`, §3.4).
 
 ### 6.3 Cancel round – `POST /api/v1/rooms/:roomCode/context/cancel` 🔒 ✅ [T06] (UC-06, US-09, BR-09, FR-06, FR-07)
 
-Host only. Allowed in `COLLECTING` and `NO_MATCH`. In one transaction: round → `CANCELLED`, every draft and submitted criteria of the round is deleted (not reused – BR-09, BD-20, NFR-08). Membership does not change; the room stays active. Broadcast `context:cancelled`; everyone (round participants and waiting participants) returns to the Lobby (AC-09.1). Response `204`.
+Host only. Allowed in `COLLECTING` and `NO_MATCH`. In one transaction: round → `CANCELLED`, every draft and submitted criteria of the round is deleted (not reused – BR-09, BD-20, NFR-08). Membership does not change; the room stays active. Broadcast `context:cancelled` (`{ roundNo, roundId, roomStateVersion }`); everyone (round participants and waiting participants) returns to the Lobby (AC-09.1). Cancelling a round in `VOTING` goes only through Abandon Voting (`POST /rooms/:roomCode/round/abandon`, Epic 4 T25). Response `204`.
 
 The FE confirmation explains that the current round's criteria will not be reused (UC-06).
 
-Errors: guard (§5.1), `NOT_HOST` (AC-09.2, VE-17), `CONTEXT_NOT_STARTED` (no active round – FE treats as success), `CRITERIA_LOCKED` (`GENERATING` / `DECK_READY` – AC-09.3, VE-18).
+Errors: guard (§5.1), `NOT_HOST` (AC-09.2, VE-17), `CONTEXT_NOT_STARTED` (no active round – FE treats as success), `CRITERIA_LOCKED` (`GENERATING` / `DECK_READY` / `VOTING` / `FINALIZING` / `TIE_ROULETTE` – AC-09.3, VE-18).
 
 ### 6.4 My criteria – `GET /api/v1/rooms/:roomCode/context/criteria/me` 🔒 ✅ [T05] (FR-15, BR-11, AC-03.1)
 

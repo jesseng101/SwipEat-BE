@@ -34,7 +34,14 @@ import type {
  * (e.g. to allow GET /voting/status on waiting/tallying screen).
  * Note: Epic 4 phase agreement is pending; aligned strictly with existing documented phases ('DECK_READY').
  */
-export const ALLOWED_VOTING_PHASES: readonly RoundPhase[] = ['DECK_READY'];
+export const ALLOWED_VOTING_PHASES: readonly RoundPhase[] = [
+  'DECK_READY',
+  'VOTING',
+  'FINALIZING',
+  'TIE_ROULETTE',
+  'RESOLVED',
+  'NO_POSITIVE',
+];
 
 /**
  * Validates eligibility for voting endpoints (T04, BR-02, VE-01):
@@ -74,7 +81,7 @@ export async function authenticateVotingParticipant(
   assertRoomAvailable(participant.room);
 
   const round = await prisma.round.findFirst({
-    where: { roomId: participant.room.id, phase: { not: 'CANCELLED' } },
+    where: { roomId: participant.room.id },
     orderBy: { roundNo: 'desc' },
   });
 
@@ -82,7 +89,8 @@ export async function authenticateVotingParticipant(
     throw contextNotStarted();
   }
 
-  if (!ALLOWED_VOTING_PHASES.includes(round.phase as RoundPhase)) {
+  const PRE_VOTING_PHASES: readonly RoundPhase[] = ['COLLECTING', 'GENERATING', 'NO_MATCH'];
+  if (PRE_VOTING_PHASES.includes(round.phase as RoundPhase)) {
     throw roundNotReady();
   }
 

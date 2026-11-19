@@ -2,11 +2,13 @@ import { Prisma } from '@prisma/client';
 
 import {
   alreadySubmittedConflict,
+  contextNotStarted,
   deckMismatch,
   invalidBallot,
   invalidSession,
   notRoundParticipant,
   roundNotReady,
+  roundNotVoting,
   type ErrorDetail,
 } from '../../common/errors.js';
 import { prisma } from '../../lib/prisma.js';
@@ -16,7 +18,7 @@ import type { BallotWithChoices } from '../ballot/ballot.types.js';
 import type { SubmitBallotInput } from './ballot.validation.js';
 import { emitVoteStatusChanged } from './voting.events.js';
 import { assertRoomAvailable } from '../room/room.availability.js';
-import { ALLOWED_VOTING_PHASES, assertDeckIntegrity } from './voting.service.js';
+import { assertDeckIntegrity } from './voting.service.js';
 import type {
   AcceptedBallotDto,
   MyBallotDto,
@@ -53,12 +55,33 @@ export async function assertBallotWriteAllowed(
   participantId: string,
   now: Date = new Date(),
 ): Promise<void> {
+  // 1. Room lock
   await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${roomId}::uuid FOR UPDATE`;
-  assertRoomAvailable(await tx.room.findUnique({ where: { id: roomId } }), now);
+  const room = await tx.room.findUnique({ where: { id: roomId } });
+  assertRoomAvailable(room, now);
 
+  // 2. Round lock
+  await tx.$queryRaw`SELECT round_id FROM rounds WHERE round_id = ${roundId}::uuid FOR UPDATE`;
   const round = await tx.round.findUnique({ where: { id: roundId } });
-  if (!round || !ALLOWED_VOTING_PHASES.includes(round.phase)) throw roundNotReady();
+  if (!round) throw contextNotStarted();
 
+  // 3. Phase check inside room->round locking transaction: accepts NEW ballots only in VOTING
+  if (round.phase !== 'VOTING') {
+    if (
+      round.phase === 'COLLECTING' ||
+      round.phase === 'GENERATING' ||
+      round.phase === 'NO_MATCH'
+    ) {
+      throw roundNotReady();
+    }
+    throw roundNotVoting({
+      roundId: round.id,
+      phase: round.phase,
+      roomStateVersion: room.stateVersion,
+    });
+  }
+
+  // 4. Caller and membership check
   if (!(await tx.participant.findUnique({ where: { id: participantId } }))) throw invalidSession();
   const member = await tx.roundParticipant.findUnique({
     where: { roundId_participantId: { roundId, participantId } },
@@ -129,6 +152,42 @@ export async function submitBallot(
     where: { roundId: round.id },
     include: { places: { orderBy: { rank: 'asc' } } },
   });
+
+  if (round.phase === 'CANCELLED') {
+    const existing = await findAcceptedBallot(round.id, participant.id);
+    if (
+      existing &&
+      deck &&
+      existing.deckId === deck.id &&
+      input.roundId === round.id &&
+      input.deckId === deck.id &&
+      input.deckVersion === deck.version
+    ) {
+      const rankByPlace = new Map(deck.places.map((p) => [p.placeId, p.rank]));
+      const submittedHash = normalizeBallotHash({
+        deckId: deck.id,
+        deckVersion: deck.version,
+        superLikePlaceId: input.superLikePlaceId,
+        choices: input.choices,
+      });
+      if (existing.normalizedHash === submittedHash) {
+        return {
+          httpStatus: 200,
+          body: {
+            outcome: 'ALREADY_ACCEPTED',
+            myStatus: 'SUBMITTED',
+            ballot: toDto(existing, rankByPlace),
+          },
+        };
+      }
+    }
+    throw roundNotVoting({
+      roundId: round.id,
+      phase: round.phase,
+      roomStateVersion: room.stateVersion,
+    });
+  }
+
   assertDeckIntegrity(deck, round);
 
   const mismatched: string[] = [];

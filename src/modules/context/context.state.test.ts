@@ -24,9 +24,12 @@ function p(id: string, over: Partial<StateParticipant> = {}): StateParticipant {
   };
 }
 const round: StateRound = {
+  roundId: 'round-uuid-1',
   roundNo: 2,
   phase: 'COLLECTING',
   startedAt: '2026-10-19T10:00:00Z',
+  previousRoundId: null,
+  roomStateVersion: 1,
   noMatchUnchanged: false,
   inclusionLocked: false,
   departedSubmitted: 0,
