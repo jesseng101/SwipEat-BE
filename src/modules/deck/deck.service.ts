@@ -11,6 +11,7 @@ import {
   AppError,
   confirmationRequired,
   criteriaUnchanged,
+  catalogUnavailable,
   generationFailed,
   generationInProgress,
   noMatchingPlaces,
@@ -80,6 +81,8 @@ export interface DeckStore {
   withRoomLock<T>(roomCode: string, fn: (tx: DeckTx) => Promise<T>): Promise<T>;
   /** Bounding area from the reference point and the effective (smallest submitted) radius */
   loadCandidates(area: { latitude: number; longitude: number; radiusKm: number }): Promise<Place[]>;
+  /** True when the place catalog has no rows at all (not merely none inside the search area). */
+  catalogIsEmpty(): Promise<boolean>;
 }
 
 export interface DeckNotifier {
@@ -87,7 +90,7 @@ export interface DeckNotifier {
   generating(roundNo: number, excludedParticipantIds: string[]): void;
   ready(deck: MasterDeckDto, participantIds: string[]): void;
   noMatch(roundNo: number): void;
-  failed(roundNo: number): void;
+  failed(roundNo: number, code?: 'GENERATION_FAILED' | 'CATALOG_UNAVAILABLE'): void;
 }
 
 export interface GenerateDeckResult {
@@ -230,6 +233,9 @@ export async function generateDeck(
       .map((p) => p.submitted as EngineCriteria);
     const radiusKm = Math.min(...criteria.map((c) => c.radiusKm));
     const places = await store.loadCandidates({ ...plan.room.referencePoint, radiusKm });
+    // An empty catalog is a deployment problem, not "no match": do not record a No Match (it
+    // would also block an unchanged retry once the data is loaded).
+    if (places.length === 0 && (await store.catalogIsEmpty())) throw catalogUnavailable();
     outcome = generateMasterDeck({
       referencePoint: plan.room.referencePoint,
       criteria,
@@ -237,12 +243,20 @@ export async function generateDeck(
       excludedPlaceIds: plan.excludedPlaceIds,
     });
   } catch (error) {
-    console.error('[deck] generation failed while computing', {
+    const unavailable = error instanceof AppError && error.code === 'CATALOG_UNAVAILABLE';
+    // An empty catalog is a deployment condition, not a defect: warn instead of error.
+    (unavailable ? console.warn : console.error)('[deck] generation failed while computing', {
       roomCode,
       roundNo: plan.roundNo,
       error,
     });
-    return rollback(store, notifier, roomCode, plan.roundNo);
+    return rollback(
+      store,
+      notifier,
+      roomCode,
+      plan.roundNo,
+      unavailable ? catalogUnavailable() : generationFailed(),
+    );
   }
 
   // Tx 2: re-check and finalize.
@@ -308,11 +322,12 @@ async function rollback(
   notifier: DeckNotifier,
   roomCode: string,
   roundNo: number,
+  failure: AppError = generationFailed(),
 ): Promise<never> {
   try {
     await releaseRound(store, roomCode);
   } finally {
-    notifier.failed(roundNo);
+    notifier.failed(roundNo, failure.code === 'CATALOG_UNAVAILABLE' ? failure.code : undefined);
   }
-  throw generationFailed();
+  throw failure;
 }
