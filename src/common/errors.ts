@@ -45,7 +45,9 @@ export type ErrorCode =
   | 'ROUND_ALREADY_TERMINAL'
   | 'INVALID_PHASE'
   | 'REMATCH_REQUIRED'
-  | 'INSUFFICIENT_ACCEPTED_BALLOTS';
+  | 'INSUFFICIENT_ACCEPTED_BALLOTS'
+  | 'REMATCH_ALREADY_DECLINED'
+  | 'NO_OPEN_REMATCH_REQUEST';
 
 export interface ErrorDetail {
   field: string;
@@ -217,6 +219,13 @@ export const invalidPhase = (
   new AppError('INVALID_PHASE', 409, message, [{ field: 'phase', rule: round.phase }], {
     round,
   });
+
+export const rematchAlreadyDeclined = (message = 'Rematch was already declined for this round.') =>
+  new AppError('REMATCH_ALREADY_DECLINED', 409, message);
+
+export const noOpenRematchRequest = (
+  message = 'There is no open rematch request for this round.',
+) => new AppError('NO_OPEN_REMATCH_REQUEST', 409, message);
 
 export const rematchRequired = (
   message = 'This round has finished. Please use rematch to start a new round.',

@@ -14,6 +14,7 @@ import type {
 } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { toDeckPlaceDto } from '../context/context.mapper.js';
+import { toRematchRequestDto as toRematchDto } from '../rematch/rematch.mapper.js';
 import { loadVotingCounts } from '../voting/voting.counts.js';
 import { assertConsistentSnapshot } from './result.mapper.js';
 import type {
@@ -110,14 +111,7 @@ export function toRematchRequestDto(
     return null;
   }
 
-  return {
-    requestId: req.id,
-    roundId: req.roundId,
-    status: req.status,
-    requestedByParticipantId: req.requestedByParticipantId,
-    createdAt: req.createdAt.toISOString(),
-    decidedAt: req.decidedAt ? req.decidedAt.toISOString() : null,
-  };
+  return toRematchDto(req);
 }
 
 /**
@@ -139,12 +133,15 @@ export async function loadEpic4Supplement(
   }
 
   const isTerminalOutcome = round.phase === 'RESOLVED' || round.phase === 'NO_POSITIVE';
+  // The request belongs to the finished round; a COLLECTING rematch keeps showing how it ended.
+  const rematchTargetRoundId =
+    round.phase === 'COLLECTING' && round.previousRoundId ? round.previousRoundId : round.id;
 
   const [roundResult, counts, rematchReq] = await Promise.all([
     isTerminalOutcome ? db.roundResult.findUnique({ where: { roundId: round.id } }) : null,
     round.phase === 'VOTING' ? loadVotingCounts(db, round.id) : null,
     db.rematchRequest.findFirst({
-      where: { roundId: round.id },
+      where: { roundId: rematchTargetRoundId },
       orderBy: { createdAt: 'desc' },
     }),
   ]);

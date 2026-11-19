@@ -6,6 +6,7 @@ import type { Participant } from '@prisma/client';
 import type { ContextServerToClientEvents } from '../context/context.types.js';
 import type { RoundResolvedEventPayload } from '../result/result.types.js';
 import type { ParticipantDto, RoomDto } from '../room/room.mapper.js';
+import type { RematchEventPayload } from '../rematch/rematch.types.js';
 import type { VoteStatusChangedPayload, VotingTerminatedPayload } from '../voting/voting.types.js';
 import type { LobbyEventType } from './lobby.events.js';
 
@@ -34,6 +35,8 @@ export interface ServerToClientEvents extends ContextServerToClientEvents {
   'room:expired': (payload: { roomCode: string }) => void;
   'vote:status-changed': (payload: VoteStatusChangedPayload) => void;
   'voting:terminated': (payload: VotingTerminatedPayload) => void;
+  'rematch:requested': (payload: RematchEventPayload) => void;
+  'rematch:declined': (payload: RematchEventPayload) => void;
   'round:resolved': (payload: RoundResolvedEventPayload) => void;
   'round:abandoned': (payload: { roundId: string; roomStateVersion: number }) => void;
 }
