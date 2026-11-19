@@ -16,6 +16,7 @@ import { ROOM_CODE_PATTERN } from '../../../config/constants.js';
 import { hashToken } from '../../../lib/crypto.js';
 import { prisma } from '../../../lib/prisma.js';
 import { bumpRoomStateVersion } from '../../room/room-state-version.js';
+import { loadVotingCounts } from '../../voting/voting.counts.js';
 import { lockRoomAndLatestRound } from '../../room/room-transaction.js';
 import { assertRoomAvailable } from '../../room/room.availability.js';
 import { emitRoundAbandoned } from './abandon.events.js';
@@ -133,23 +134,8 @@ export async function abandonRound(
       throw validationError([{ field: 'confirm', rule: 'must_be_true' }]);
     }
 
-    // Step 8: Roster and ballot checks
-    // Count accepted ballots (including departed voters with participantId === null)
-    const acceptedBallots = await tx.ballot.findMany({
-      where: { roundId: round.id },
-      select: { id: true, participantId: true },
-    });
-    const acceptedCount = acceptedBallots.length;
-
-    // Count pending participants
-    const includedParticipants = await tx.roundParticipant.findMany({
-      where: { roundId: round.id, excluded: false },
-    });
-    const submittedIds = new Set(acceptedBallots.map((b) => b.participantId).filter(Boolean));
-    const pendingParticipants = includedParticipants.filter(
-      (p) => !submittedIds.has(p.participantId),
-    );
-    const pendingCount = pendingParticipants.length;
+    // Step 8: accepted and pending counts (departed voters' ballots still count)
+    const { acceptedCount, pendingCount } = await loadVotingCounts(tx, round.id);
 
     if (acceptedCount >= 2) {
       throw abandonNotAllowed(

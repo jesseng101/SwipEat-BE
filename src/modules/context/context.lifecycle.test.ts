@@ -15,6 +15,9 @@ import {
 describe('Context Lifecycle (E4-T09)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    // loadContextState also reads the Epic 4 supplement.
+    vi.spyOn(prisma.rematchRequest, 'findFirst').mockResolvedValue(null);
+    vi.spyOn(prisma.roundResult, 'findUnique').mockResolvedValue(null);
   });
 
   describe('findLatestRound vs findActiveRound', () => {

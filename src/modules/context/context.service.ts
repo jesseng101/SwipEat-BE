@@ -19,6 +19,7 @@ import {
 import { MIN_ROUND_PARTICIPANTS, ROOM_CODE_PATTERN } from '../../config/constants.js';
 import { hashToken } from '../../lib/crypto.js';
 import { prisma } from '../../lib/prisma.js';
+import { loadEpic4Supplement } from '../result/result.supplement.js';
 import { contextEvents } from './context.events.js';
 import { toMasterDeckDto, toMyCriteriaDto } from './context.mapper.js';
 import {
@@ -142,7 +143,7 @@ export async function loadContextState(
     });
   }
 
-  const [allParticipants, roundParticipants, criteriaRecords, deck] = await Promise.all([
+  const [allParticipants, roundParticipants, criteriaRecords, deck, epic4] = await Promise.all([
     prisma.participant.findMany({
       where: { roomId: room.id },
       orderBy: { joinedAt: 'asc' },
@@ -161,6 +162,7 @@ export async function loadContextState(
           include: { places: true },
         })
       : Promise.resolve(null),
+    loadEpic4Supplement(prisma, room, caller, round),
   ]);
 
   const rpMap = new Map(roundParticipants.map((rp) => [rp.participantId, rp]));
@@ -254,6 +256,7 @@ export async function loadContextState(
     participants: stateParticipants,
     myCriteria: callerCriteria,
     deck: deckDto,
+    epic4,
   });
 }
 

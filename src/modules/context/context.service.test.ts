@@ -31,6 +31,9 @@ vi.mock('../../lib/prisma.js', () => ({
       update: vi.fn(),
       aggregate: vi.fn(),
     },
+    rematchRequest: { findFirst: vi.fn().mockResolvedValue(null) },
+    roundResult: { findUnique: vi.fn().mockResolvedValue(null) },
+    deckPlace: { findMany: vi.fn().mockResolvedValue([]) },
     roundParticipant: {
       findUnique: vi.fn(),
       findMany: vi.fn(),

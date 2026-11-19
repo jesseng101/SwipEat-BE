@@ -198,7 +198,7 @@ describe('E3-T06: Vote Status service & real-time status', () => {
       roundId: round.id,
       participantId: host.id,
       deckId: deck.id,
-      deckVersion: 1,
+      deckVersion: deck.version,
       superLikePlaceId: deck.places[0]!.placeId,
       normalizedHash: 'status-test-hash',
       choices: [{ placeId: deck.places[0]!.placeId, decision: 'LIKE' }],
@@ -229,7 +229,7 @@ describe('E3-T06: Vote Status service & real-time status', () => {
       roundId: round.id,
       participantId: host.id,
       deckId: deck.id,
-      deckVersion: 1,
+      deckVersion: deck.version,
       superLikePlaceId: deck.places[0]!.placeId,
       normalizedHash: 'privacy-test-hash',
       choices: [

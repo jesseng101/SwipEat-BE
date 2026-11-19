@@ -9,6 +9,7 @@ import type {
   ContextStateDto,
   ContextStatusDto,
   CriteriaStatus,
+  Epic4StateDto,
   MasterDeckDto,
   MyCriteriaDto,
   RoundDto,
@@ -151,6 +152,7 @@ export function buildContextState(input: {
   participants: readonly StateParticipant[];
   myCriteria: MyCriteriaDto | null;
   deck: MasterDeckDto | null;
+  epic4?: Epic4StateDto | null;
 }): ContextStateDto {
   const { round, me, participants } = input;
   const base = { participantId: me.participantId, role: me.role };
@@ -161,6 +163,7 @@ export function buildContextState(input: {
       status: null,
       myCriteria: null,
       deck: null,
+      epic4: null,
     };
   }
   const waitingReason = me.inRound ? null : (me.waitingReason ?? 'JOINED_DURING_ROUND');
@@ -188,5 +191,6 @@ export function buildContextState(input: {
       )
         ? input.deck
         : null,
+    epic4: input.epic4 ?? null,
   };
 }

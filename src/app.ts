@@ -8,6 +8,7 @@ import { deckRouter } from './modules/deck/deck.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { lobbyRouter } from './modules/lobby/lobby.routes.js';
 import { roomRouter } from './modules/room/room.routes.js';
+import { resultRouter } from './modules/result/result.routes.js';
 import { abandonRouter } from './modules/round/abandon/abandon.routes.js';
 import { votingRouter } from './modules/voting/voting.routes.js';
 
@@ -30,6 +31,7 @@ export function createApp(): Express {
   api.use(roomRouter);
   api.use(lobbyRouter);
   api.use(votingRouter);
+  api.use(resultRouter);
   api.use(abandonRouter);
   app.use('/api/v1', api);
 
