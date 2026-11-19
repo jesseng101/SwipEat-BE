@@ -56,7 +56,11 @@ Four independent state dimensions – never mixed in one field.
 
 ### 3.1 Round phase
 
+<<<<<<< Updated upstream
 A room has 0…n rounds (history is kept – Spec §8.4, BR-40). The **active round** is the latest round of the room whose phase is not `CANCELLED`. No active round = the room is in the **Lobby**.
+=======
+A room has 0…n rounds (history is kept – BA §17, §19). The **latest round** is the one with the highest `roundNo`. The **blocking active round** is the latest round while its phase is not terminal (`RESOLVED`, `NO_POSITIVE`, `CANCELLED` are terminal – EPIC 4). No blocking active round = a new round may start; the room is in the **Lobby** when there is no round or the latest one is `CANCELLED`. The phase enum now has 10 values (`VOTING`, `FINALIZING`, `TIE_ROULETTE`, `RESOLVED`, `NO_POSITIVE` added by EPIC 4) – see [`api-contract-epic4.md`](api-contract-epic4.md) §2, §2.1. *(Changed in EPIC 4 v0.1, E4-T01: this replaces "active round = latest round not `CANCELLED`".)*
+>>>>>>> Stashed changes
 
 ```
                 start (Host, ≥3 in room)          generate (Host, ≥3 submitted, confirm if pending)
