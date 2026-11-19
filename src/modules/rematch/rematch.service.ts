@@ -4,8 +4,8 @@
 import type { Participant, Prisma, Room, Round } from '@prisma/client';
 
 import {
+  AppError,
   confirmationRequired,
-  contextNotStarted,
   invalidPhase,
   invalidRoomCode,
   invalidSession,
@@ -14,7 +14,6 @@ import {
   notEnoughParticipants,
   notHost,
   rematchAlreadyDeclined,
-  roomNotFound,
   validationError,
 } from '../../common/errors.js';
 import { MIN_ROUND_PARTICIPANTS, ROOM_CODE_PATTERN } from '../../config/constants.js';
@@ -24,9 +23,10 @@ import { contextEvents } from '../context/context.events.js';
 import { loadContextState } from '../context/context.service.js';
 import type { ContextStateDto } from '../context/context.types.js';
 import { bumpRoomStateVersion } from '../room/room-state-version.js';
+import { lockRoomAndLatestRound as lockEpic4Round } from '../room/room-transaction.js';
 import { assertRoomAvailable } from '../room/room.availability.js';
 import { rematchEvents } from './rematch.events.js';
-import { enrichRematchContextState, toRematchRequestDto } from './rematch.mapper.js';
+import { toRematchRequestDto } from './rematch.mapper.js';
 import type { RematchRequestResponseDto, RematchStartResult } from './rematch.types.js';
 
 export interface RematchDeps {
@@ -77,39 +77,18 @@ async function authenticateMember(
   return { room: participant.room, participant };
 }
 
+/** Shared lock order (room, then latest round) plus the check that the caller belongs to this room. */
 async function lockRoomAndLatestRound(
   tx: Prisma.TransactionClient,
   roomId: string,
   participantId: string,
   now: Date,
 ): Promise<{ dbRoom: Room; dbCaller: Participant; round: Round }> {
-  await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${roomId}::uuid FOR UPDATE`;
-  const dbRoom = await tx.room.findUnique({ where: { id: roomId } });
-  if (!dbRoom) {
-    throw roomNotFound();
-  }
-  assertRoomAvailable(dbRoom, now);
-
-  const dbCaller = await tx.participant.findUnique({ where: { id: participantId } });
-  if (!dbCaller || dbCaller.roomId !== dbRoom.id) {
+  const { room, round, caller } = await lockEpic4Round(tx, roomId, participantId, now);
+  if (caller.roomId !== room.id) {
     throw notAParticipant();
   }
-
-  const latest = await tx.round.findFirst({
-    where: { roomId: dbRoom.id },
-    orderBy: { roundNo: 'desc' },
-  });
-  if (!latest) {
-    throw contextNotStarted();
-  }
-
-  await tx.$queryRaw`SELECT round_id FROM rounds WHERE round_id = ${latest.id}::uuid FOR UPDATE`;
-  const round = await tx.round.findUnique({ where: { id: latest.id } });
-  if (!round) {
-    throw contextNotStarted();
-  }
-
-  return { dbRoom, dbCaller, round };
+  return { dbRoom: room, dbCaller: caller, round };
 }
 
 function isFinishedResultPhase(phase: string): boolean {
@@ -378,7 +357,11 @@ export async function startRematch(
         },
       },
     });
-    const excludedPlaceIds = priorDeck ? priorDeck.places.map((p) => p.placeId) : [];
+    // A RESOLVED / NO_POSITIVE round always has a locked deck; never start without BR-24 exclusions.
+    if (!priorDeck || priorDeck.places.length === 0) {
+      throw new AppError('INTERNAL_ERROR', 500, 'The finished round has no locked deck.');
+    }
+    const excludedPlaceIds = priorDeck.places.map((p) => p.placeId);
 
     // Accept any open PENDING request for this finished round (no-op for direct start or after DECLINED)
     await tx.rematchRequest.updateMany({
@@ -420,12 +403,12 @@ export async function startRematch(
     };
   });
 
-  const rawState = await loadState(txResult.room, txResult.caller, txResult.round);
-  const state = enrichRematchContextState(rawState, {
-    roundId: txResult.round.id,
-    previousRoundId: txResult.round.previousRoundId ?? null,
-    roomStateVersion: txResult.roomStateVersion,
-  });
+  // loadState reads Room.stateVersion: hand it the version that includes this commit.
+  const state = await loadState(
+    { ...txResult.room, stateVersion: txResult.roomStateVersion },
+    txResult.caller,
+    txResult.round,
+  );
 
   if (txResult.created && state.status) {
     emitContextStarted(txResult.room.id, state.status);

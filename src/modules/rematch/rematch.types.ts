@@ -3,16 +3,9 @@
 
 import type { ContextStateDto } from '../context/context.types.js';
 
-export type RematchStatus = 'PENDING' | 'DECLINED' | 'ACCEPTED';
+import type { RematchRequestDto } from '../result/result.types.js';
 
-export interface RematchRequestDto {
-  requestId: string;
-  roundId: string;
-  status: RematchStatus;
-  requestedByParticipantId: string | null;
-  createdAt: string;
-  decidedAt: string | null;
-}
+export type { RematchRequestDto, RematchStatus } from '../result/result.types.js';
 
 export interface RematchRequestResponseDto {
   rematchRequest: RematchRequestDto;

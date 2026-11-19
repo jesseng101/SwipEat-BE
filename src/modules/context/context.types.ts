@@ -4,7 +4,8 @@
 // Allowed values are listed in docs/place-data-decision.md §4; the runtime lists live in
 // src/config/constants.ts (T03).
 
-import type { RematchRequestDto } from '../rematch/rematch.types.js';
+import type { Epic4StateDto } from '../result/result.types.js';
+export type { Epic4StateDto };
 
 // Mirrors the Prisma RoundPhase enum (Epic 2 to 4). FINALIZING and TIE_ROULETTE are internal
 // to the finalization transaction; RESOLVED, NO_POSITIVE and CANCELLED are terminal.
@@ -110,12 +111,12 @@ export type BlockingReason =
   'TOO_FEW_PARTICIPANTS' | 'NOT_ENOUGH_SUBMISSIONS' | 'NO_MATCH_UNCHANGED';
 
 export interface RoundDto {
-  roundId?: string;
+  roundId: string;
   roundNo: number;
   phase: RoundPhase;
   startedAt: string;
   previousRoundId?: string | null;
-  roomStateVersion?: number;
+  roomStateVersion: number;
 }
 
 export interface ContextStatusDto {
@@ -200,10 +201,8 @@ export interface ContextStateDto {
   myCriteria: MyCriteriaDto | null;
   /** Only when inRound and phase = DECK_READY */
   deck: MasterDeckDto | null;
-  /** Additive Epic 4 supplemental state (matches Group B's Epic4StateDto.rematchRequest seam) */
-  epic4?: {
-    rematchRequest: RematchRequestDto | null;
-  } | null;
+  /** Additive Epic 4 state object (resultPresentation, votingProgress, hostActions, rematchRequest) */
+  epic4?: Epic4StateDto | null;
 }
 
 // ─── Socket.IO (§8) ──────────────────────────────────────────────────────────

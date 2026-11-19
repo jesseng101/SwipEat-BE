@@ -157,9 +157,12 @@ describe('ballot write guard (assertBallotWriteAllowed)', () => {
     ).rejects.toMatchObject({ code: 'ROOM_EXPIRED' });
   });
 
-  it('refuses a round that is not DECK_READY (ROUND_NOT_READY)', async () => {
+  it('refuses a round that is not in voting phase (ROUND_NOT_VOTING for terminal, ROUND_NOT_READY for pre-voting)', async () => {
     const f = await createTrackedLockedDeck({ cardCount: 12 });
     await prisma.round.update({ where: { id: f.round.id }, data: { phase: 'CANCELLED' } });
+    await expect(run(f, f.host.id)).rejects.toMatchObject({ code: 'ROUND_NOT_VOTING' });
+
+    await prisma.round.update({ where: { id: f.round.id }, data: { phase: 'COLLECTING' } });
     await expect(run(f, f.host.id)).rejects.toMatchObject({ code: 'ROUND_NOT_READY' });
   });
 

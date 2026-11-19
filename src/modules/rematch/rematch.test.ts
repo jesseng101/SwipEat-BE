@@ -14,7 +14,7 @@ import { getIo } from '../lobby/lobby.gateway.js';
 import { rematchEvents } from './rematch.events.js';
 import { toRematchRequestDto } from './rematch.mapper.js';
 import { declineRematchRequest, requestRematch, startRematch } from './rematch.service.js';
-import { attachRematchSupplement } from './rematch.supplement.js';
+import { loadEpic4Supplement } from '../result/result.supplement.js';
 
 vi.mock('../lobby/lobby.gateway.js', () => ({
   getIo: vi.fn(),
@@ -88,12 +88,19 @@ function makeRematchReq(over: Partial<RematchRequest> = {}): RematchRequest {
   };
 }
 
-function makeContextState(round: Round, participants: Participant[]): ContextStateDto {
+function makeContextState(
+  round: Round,
+  participants: Participant[],
+  roomStateVersion = 0,
+): ContextStateDto {
   return {
     round: {
+      roundId: round.id,
       roundNo: round.roundNo,
       phase: round.phase,
       startedAt: round.startedAt.toISOString(),
+      previousRoundId: round.previousRoundId,
+      roomStateVersion,
     },
     me: {
       participantId: participants[0]!.id,
@@ -104,9 +111,12 @@ function makeContextState(round: Round, participants: Participant[]): ContextSta
     },
     status: {
       round: {
+        roundId: round.id,
         roundNo: round.roundNo,
         phase: round.phase,
         startedAt: round.startedAt.toISOString(),
+        previousRoundId: round.previousRoundId,
+        roomStateVersion,
       },
       participants: participants.map((p) => ({
         participantId: p.id,
@@ -483,6 +493,32 @@ describe('E4-T11: requestRematch & declineRematchRequest', () => {
 });
 
 describe('E4-T12: startRematch', () => {
+  it('refuses to start without a locked prior deck instead of dropping the BR-24 exclusions', async () => {
+    const participants = threeParticipants();
+    const state: MockDbState = {
+      room: makeRoom({ stateVersion: 10 }),
+      participants,
+      rounds: [makeRound({ id: 'round-1', roundNo: 1, phase: 'RESOLVED' })],
+      rematchRequests: [],
+      priorDeckPlaces: [],
+      roundParticipantCreateManyCalls: [],
+    };
+    const { client } = createMockPrisma(state);
+    const emitContextStarted = vi.fn();
+
+    await expect(
+      startRematch(
+        'ABC123',
+        HOST_TOKEN,
+        { confirm: true },
+        { prismaClient: client, now: () => NOW, emitContextStarted },
+      ),
+    ).rejects.toMatchObject({ code: 'INTERNAL_ERROR', httpStatus: 500 });
+
+    expect(state.rounds).toHaveLength(1);
+    expect(emitContextStarted).not.toHaveBeenCalled();
+  });
+
   it('creates COLLECTING roundNo+1 with previousRoundId, actual DeckPlace.placeId exclusions (not UUIDs), accepts PENDING request, emits context:started once', async () => {
     const participants = threeParticipants();
     const state: MockDbState = {
@@ -508,7 +544,7 @@ describe('E4-T12: startRematch', () => {
       {
         prismaClient: client,
         now: () => NOW,
-        loadState: async (_r, _c, round) => makeContextState(round!, participants),
+        loadState: async (r, _c, round) => makeContextState(round!, participants, r.stateVersion),
         emitContextStarted,
       },
     );
@@ -564,7 +600,7 @@ describe('E4-T12: startRematch', () => {
       {
         prismaClient: client,
         now: () => NOW,
-        loadState: async (_r, _c, round) => makeContextState(round!, participants),
+        loadState: async (r, _c, round) => makeContextState(round!, participants, r.stateVersion),
         emitContextStarted: vi.fn(),
       },
     );
@@ -594,7 +630,7 @@ describe('E4-T12: startRematch', () => {
       {
         prismaClient: client,
         now: () => NOW,
-        loadState: async (_r, _c, round) => makeContextState(round!, participants),
+        loadState: async (r, _c, round) => makeContextState(round!, participants, r.stateVersion),
         emitContextStarted: vi.fn(),
       },
     );
@@ -625,7 +661,7 @@ describe('E4-T12: startRematch', () => {
       {
         prismaClient: client,
         now: () => NOW,
-        loadState: async (_r, _c, round) => makeContextState(round!, participants),
+        loadState: async (r, _c, round) => makeContextState(round!, participants, r.stateVersion),
         emitContextStarted,
       },
     );
@@ -840,24 +876,28 @@ describe('E4-T12: startRematch', () => {
     ).rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED', httpStatus: 409 });
   });
 
-  it('attachRematchSupplement exposes PENDING, DECLINED, ACCEPTED and nullable requester without leaking decidedBy', async () => {
-    const participants = threeParticipants();
-    const baseState = makeContextState(makeRound({ phase: 'RESOLVED' }), participants);
+  it('loadEpic4Supplement exposes PENDING, DECLINED, ACCEPTED and nullable requester without leaking decidedBy', async () => {
+    const room = { id: 'room-1', status: 'ACTIVE' } as never;
+    const guest = { id: 'part-2', role: 'GUEST' } as never;
+    const dbWith = (req: unknown, onWhere?: (roundId: string) => void) =>
+      ({
+        roundResult: { findUnique: vi.fn(async () => null) },
+        deckPlace: { findMany: vi.fn(async () => []) },
+        rematchRequest: {
+          findFirst: vi.fn(async ({ where }: { where: { roundId: string } }) => {
+            onWhere?.(where.roundId);
+            return req;
+          }),
+        },
+      }) as unknown as PrismaClient;
 
-    const pendingDb = {
-      rematchRequest: {
-        findFirst: vi.fn(async () =>
-          makeRematchReq({ status: 'PENDING', requestedByParticipantId: null }),
-        ),
-      },
-    } as unknown as PrismaClient;
-
-    const withPending = await attachRematchSupplement(
-      pendingDb,
+    const pending = await loadEpic4Supplement(
+      dbWith(makeRematchReq({ status: 'PENDING', requestedByParticipantId: null })),
+      room,
+      guest,
       makeRound({ phase: 'RESOLVED' }),
-      baseState,
     );
-    expect(withPending.epic4?.rematchRequest).toEqual({
+    expect(pending?.rematchRequest).toEqual({
       requestId: 'req-1',
       roundId: 'round-1',
       status: 'PENDING',
@@ -866,30 +906,27 @@ describe('E4-T12: startRematch', () => {
       decidedAt: null,
     });
 
-    const acceptedDb = {
-      rematchRequest: {
-        findFirst: vi.fn(async ({ where }: { where: { roundId: string } }) => {
-          expect(where.roundId).toBe('round-1');
-          return makeRematchReq({
-            status: 'ACCEPTED',
-            decidedAt: NOW,
-            decidedByParticipantId: 'part-host',
-          });
-        }),
-      },
-    } as unknown as PrismaClient;
-
+    // A COLLECTING rematch keeps showing how the finished round ended.
+    let askedRoundId = '';
     const collectingRematch = makeRound({
       id: 'round-2',
       roundNo: 2,
       phase: 'COLLECTING',
       previousRoundId: 'round-1',
     });
-    const withAccepted = await attachRematchSupplement(acceptedDb, collectingRematch, baseState);
-    expect(withAccepted.epic4?.rematchRequest?.status).toBe('ACCEPTED');
+    const accepted = await loadEpic4Supplement(
+      dbWith(
+        makeRematchReq({ status: 'ACCEPTED', decidedAt: NOW, decidedByParticipantId: 'part-host' }),
+        (id) => (askedRoundId = id),
+      ),
+      room,
+      guest,
+      collectingRematch,
+    );
+    expect(askedRoundId).toBe('round-1');
+    expect(accepted?.rematchRequest?.status).toBe('ACCEPTED');
     expect(
-      (withAccepted.epic4?.rematchRequest as unknown as Record<string, unknown>)
-        .decidedByParticipantId,
+      (accepted?.rematchRequest as unknown as Record<string, unknown>).decidedByParticipantId,
     ).toBeUndefined();
   });
 
