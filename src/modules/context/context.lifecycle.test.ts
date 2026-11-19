@@ -265,7 +265,7 @@ describe('Context Lifecycle (E4-T09)', () => {
   });
 
   describe('cancelContextCollection lifecycle guards', () => {
-    it('Epic 2 Cancel is limited to COLLECTING and NO_MATCH; rejects VOTING with 409 CRITERIA_LOCKED', async () => {
+    it('Epic 2 Cancel is limited to COLLECTING and NO_MATCH; rejects VOTING with 409 INVALID_PHASE', async () => {
       const room = {
         id: 'room-1',
         roomCode: 'ABC123',
@@ -292,8 +292,9 @@ describe('Context Lifecycle (E4-T09)', () => {
       });
 
       await expect(cancelContextCollection(room as never, host as never)).rejects.toMatchObject({
-        code: 'CRITERIA_LOCKED',
+        code: 'INVALID_PHASE',
         httpStatus: 409,
+        extra: { round: { phase: 'VOTING', roundId: 'r-voting' } },
       });
     });
 

@@ -89,6 +89,13 @@ votingRouter.get(
   async (req, res, next) => {
     try {
       const ctx = (req as AuthenticatedVotingRequest).votingContext!;
+      if (ctx.round.phase === 'CANCELLED') {
+        throw roundNotVoting({
+          roundId: ctx.round.id,
+          phase: ctx.round.phase,
+          roomStateVersion: ctx.room.stateVersion,
+        });
+      }
       res.status(200).json(await loadMyBallot(ctx));
     } catch (err) {
       next(err);

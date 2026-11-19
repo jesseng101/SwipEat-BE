@@ -11,6 +11,7 @@ import {
   notAParticipant,
   notEnoughParticipants,
   notHost,
+  invalidPhase,
   notInCurrentRound,
   rematchRequired,
   roomNotFound,
@@ -447,8 +448,16 @@ export async function cancelContextCollection(room: Room, caller: Participant): 
     }
 
     // Step 6: Phase check - limited to COLLECTING and NO_MATCH (Epic 4 T09)
-    if (latestRound.phase !== 'COLLECTING' && latestRound.phase !== 'NO_MATCH') {
+    if (latestRound.phase === 'GENERATING' || latestRound.phase === 'DECK_READY') {
       throw criteriaLocked();
+    }
+    if (latestRound.phase !== 'COLLECTING' && latestRound.phase !== 'NO_MATCH') {
+      // VOTING / FINALIZING / TIE_ROULETTE: cancelling goes through Abandon Voting only.
+      throw invalidPhase({
+        roundId: latestRound.id,
+        phase: latestRound.phase,
+        roomStateVersion: dbRoom.stateVersion,
+      });
     }
 
     await tx.round.update({

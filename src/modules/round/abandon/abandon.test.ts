@@ -19,6 +19,7 @@ function mockPrisma(options: {
   includedParticipants?: unknown[];
   roomStateVersion?: number;
   throwOnUpdate?: boolean;
+  hasDeck?: boolean;
 }) {
   const queryRaw = vi.fn().mockResolvedValue([]);
   const room = (options.room ?? {
@@ -92,6 +93,9 @@ function mockPrisma(options: {
     },
     roundParticipant: {
       findMany: vi.fn().mockResolvedValue(includedParticipants),
+    },
+    masterDeck: {
+      findUnique: vi.fn().mockResolvedValue(options.hasDeck === false ? null : { id: 'deck-1' }),
     },
   };
 
@@ -328,6 +332,28 @@ describe('Abandon Voting (T25)', () => {
     expect(updateRound).not.toHaveBeenCalled();
     expect(updateRoom).not.toHaveBeenCalled();
     expect(emitSpy).not.toHaveBeenCalled();
+  });
+
+  it('replay on a CANCELLED round that never had a deck (Epic 2 Cancel) is INVALID_PHASE, not a 200', async () => {
+    const { db, updateRound, updateRoom } = mockPrisma({
+      round: { id: 'round-uuid-1', roundNo: 1, phase: 'CANCELLED' },
+      hasDeck: false,
+    });
+
+    await expect(
+      abandonRound(
+        'ABC123',
+        'bearer-token',
+        { confirm: true },
+        { prismaClient: db as never, now: () => NOW },
+      ),
+    ).rejects.toMatchObject({
+      code: 'INVALID_PHASE',
+      httpStatus: 409,
+      extra: { round: { phase: 'CANCELLED', roundId: 'round-uuid-1' } },
+    });
+    expect(updateRound).not.toHaveBeenCalled();
+    expect(updateRoom).not.toHaveBeenCalled();
   });
 
   it('refuses with 409 ABANDON_NOT_ALLOWED when >=2 ballots are accepted (suggests Force Finish)', async () => {

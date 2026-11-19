@@ -4,7 +4,6 @@
 import {
   abandonNotAllowed,
   confirmationRequired,
-  contextNotStarted,
   invalidPhase,
   invalidRoomCode,
   invalidSession,
@@ -17,6 +16,7 @@ import { ROOM_CODE_PATTERN } from '../../../config/constants.js';
 import { hashToken } from '../../../lib/crypto.js';
 import { prisma } from '../../../lib/prisma.js';
 import { bumpRoomStateVersion } from '../../room/room-state-version.js';
+import { lockRoomAndLatestRound } from '../../room/room-transaction.js';
 import { assertRoomAvailable } from '../../room/room.availability.js';
 import { emitRoundAbandoned } from './abandon.events.js';
 import type { AbandonRoundResultDto } from './abandon.types.js';
@@ -62,35 +62,33 @@ export async function abandonRound(
 
   // Execute in interactive transaction with row locks
   const txResult = await db.$transaction(async (tx) => {
-    // Lock room
-    await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${participant.room.id}::uuid FOR UPDATE`;
-    const dbRoom = await tx.room.findUnique({ where: { id: participant.room.id } });
-    assertRoomAvailable(dbRoom, now);
+    // Lock order room -> latest round, availability and caller re-read (shared helper)
+    const {
+      room: dbRoom,
+      round,
+      caller: dbCaller,
+    } = await lockRoomAndLatestRound(tx, participant.room.id, participant.id, now);
 
-    // Lock caller participant & verify current Host under lock (even if outside roster)
-    const dbCaller = await tx.participant.findUnique({ where: { id: participant.id } });
-    if (!dbCaller || dbCaller.role !== 'HOST') {
+    // Current Host is validated under lock (also when the Host is outside the round roster)
+    if (dbCaller.role !== 'HOST') {
       throw notHost();
-    }
-
-    // Find latest round (without filtering CANCELLED)
-    const latestRound = await tx.round.findFirst({
-      where: { roomId: participant.room.id },
-      orderBy: { roundNo: 'desc' },
-    });
-    if (!latestRound) {
-      throw contextNotStarted();
-    }
-
-    // Lock latest round
-    await tx.$queryRaw`SELECT round_id FROM rounds WHERE round_id = ${latestRound.id}::uuid FOR UPDATE`;
-    const round = await tx.round.findUnique({ where: { id: latestRound.id } });
-    if (!round) {
-      throw contextNotStarted();
     }
 
     // Step 6: Idempotent replay of same latest CANCELLED returns 200 with same state and no extra emit/version
     if (round.phase === 'CANCELLED') {
+      // Only a round that reached voting (it has a locked deck) can have been abandoned.
+      // A round cancelled by Epic 2 Cancel never had a deck: replaying Abandon on it is a phase error.
+      const deck = await tx.masterDeck.findUnique({
+        where: { roundId: round.id },
+        select: { id: true },
+      });
+      if (!deck) {
+        throw invalidPhase({
+          roundId: round.id,
+          phase: round.phase,
+          roomStateVersion: dbRoom.stateVersion,
+        });
+      }
       return {
         replayed: true,
         body: {
