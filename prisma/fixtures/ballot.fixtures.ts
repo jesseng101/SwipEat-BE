@@ -1,4 +1,12 @@
-import type { DeckPlace, MasterDeck, Prisma, PrismaClient, Room, Round } from '@prisma/client';
+import type {
+  DeckPlace,
+  MasterDeck,
+  Prisma,
+  PrismaClient,
+  Room,
+  Round,
+  RoundPhase,
+} from '@prisma/client';
 
 import { generateParticipantToken, generateRoomCode, hashToken } from '../../src/lib/crypto.js';
 import { prisma } from '../../src/lib/prisma.js';
@@ -26,6 +34,7 @@ export interface CreateLockedDeckOptions {
   participantCount?: number;
   deterministicTokens?: boolean;
   expiresInDays?: number;
+  phase?: RoundPhase;
   db?: PrismaClient | Prisma.TransactionClient;
 }
 
@@ -103,7 +112,7 @@ export async function createLockedDeckFixture(
     data: {
       roomId: room.id,
       roundNo: 1,
-      phase: 'DECK_READY',
+      phase: options.phase ?? 'VOTING',
       includedLockedAt: new Date(),
     },
   });

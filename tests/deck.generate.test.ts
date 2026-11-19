@@ -54,7 +54,7 @@ describe('POST /rooms/:roomCode/deck/generate (T08)', () => {
       expect(res.body).toEqual(first.body);
     }
     const round = await prisma.round.findFirstOrThrow({ where: { roomId: room.id } });
-    expect(round.phase).toBe('DECK_READY');
+    expect(round.phase).toBe('VOTING');
     expect(await prisma.masterDeck.count({ where: { roundId: round.id } })).toBe(1);
   });
 
@@ -357,7 +357,7 @@ describe('GET /rooms/:roomCode/deck (6.10)', () => {
     const made = await generate(room.roomCode, host);
     const state = await request(app).get(url(room.roomCode, '/context/state')).set(as(guests[0]!));
     expect(state.status).toBe(200);
-    expect(state.body.round.phase).toBe('DECK_READY');
+    expect(state.body.round.phase).toBe('VOTING');
     expect(state.body.deck).toEqual(made.body.deck);
   });
 });

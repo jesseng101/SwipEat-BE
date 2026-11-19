@@ -136,7 +136,7 @@ export function planGeneration(
   // In the round = listed in it and not excluded (late joiner or excluded at Proceed: deck null).
   const member = round.participants.find((p) => p.participantId === callerId);
   const inRound = member !== undefined && !member.excluded;
-  if (round.phase === 'DECK_READY' && round.deck) {
+  if ((round.phase === 'DECK_READY' || round.phase === 'VOTING') && round.deck) {
     return { kind: 'EXISTING', deck: inRound ? round.deck : null };
   }
   if (round.phase === 'GENERATING') throw generationInProgress();
@@ -243,12 +243,13 @@ export async function generateDeck(
       excludedPlaceIds: plan.excludedPlaceIds,
     });
   } catch (error) {
-    console.error('[deck] generation failed while computing', {
+    const unavailable = error instanceof AppError && error.code === 'CATALOG_UNAVAILABLE';
+    // An empty catalog is a deployment condition, not a defect: warn instead of error.
+    (unavailable ? console.warn : console.error)('[deck] generation failed while computing', {
       roomCode,
       roundNo: plan.roundNo,
       error,
     });
-    const unavailable = error instanceof AppError && error.code === 'CATALOG_UNAVAILABLE';
     return rollback(
       store,
       notifier,
@@ -277,7 +278,7 @@ export async function generateDeck(
         places: outcome.places,
       };
       await tx.saveDeck(deck, outcome.scores);
-      await tx.setPhase('DECK_READY');
+      await tx.setPhase('VOTING');
       const ids = round.participants
         .filter((p) => !p.excluded && !p.departed)
         .map((p) => p.participantId);

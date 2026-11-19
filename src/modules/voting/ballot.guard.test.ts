@@ -20,7 +20,7 @@ function fakeTx(over: {
     room: {
       findUnique: vi.fn().mockResolvedValue(has('room', { status: 'ACTIVE', expiresAt: future })),
     },
-    round: { findUnique: vi.fn().mockResolvedValue(has('round', { phase: 'DECK_READY' })) },
+    round: { findUnique: vi.fn().mockResolvedValue(has('round', { phase: 'VOTING' })) },
     participant: { findUnique: vi.fn().mockResolvedValue(has('participant', { id: 'p' })) },
     roundParticipant: {
       findUnique: vi.fn().mockResolvedValue(has('member', { excluded: false })),
@@ -40,10 +40,10 @@ const codeOf = async (p: Promise<unknown>) =>
   );
 
 describe('assertBallotWriteAllowed (BR-18, FR-34)', () => {
-  it('locks the room row, then passes for an active room, DECK_READY round and eligible member', async () => {
+  it('locks the room and round rows, then passes for an active room, VOTING round and eligible member', async () => {
     const { promise, queryRaw } = run({});
     await expect(promise).resolves.toBeUndefined();
-    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
   });
 
   it('rejects a room closed before the insert', async () => {
@@ -61,9 +61,11 @@ describe('assertBallotWriteAllowed (BR-18, FR-34)', () => {
     );
   });
 
-  it('rejects a round that left DECK_READY or was cancelled', async () => {
-    expect(await codeOf(run({ round: { phase: 'CANCELLED' } }).promise)).toBe('ROUND_NOT_READY');
-    expect(await codeOf(run({ round: null }).promise)).toBe('ROUND_NOT_READY');
+  it('rejects a round that left VOTING or was cancelled with ROUND_NOT_VOTING', async () => {
+    expect(await codeOf(run({ round: { phase: 'CANCELLED' } }).promise)).toBe('ROUND_NOT_VOTING');
+    expect(await codeOf(run({ round: { phase: 'RESOLVED' } }).promise)).toBe('ROUND_NOT_VOTING');
+    expect(await codeOf(run({ round: { phase: 'COLLECTING' } }).promise)).toBe('ROUND_NOT_READY');
+    expect(await codeOf(run({ round: null }).promise)).toBe('CONTEXT_NOT_STARTED');
   });
 
   it('rejects a participant who left (session gone)', async () => {

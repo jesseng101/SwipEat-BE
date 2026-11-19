@@ -137,8 +137,17 @@ describe('generateDeck (T08)', () => {
     expect(res.created).toBe(true);
     expect(res.deck!.size).toBeGreaterThan(0);
     expect(res.deck!.size).toBeLessThanOrEqual(20);
-    expect(store.round.phase).toBe('DECK_READY');
+    expect(store.round.phase).toBe('VOTING');
     expect(events).toEqual(['generating', 'ready:4']);
+  });
+
+  it('E4-T23: deck generated -> phase VOTING atomically, exactly one phase reported', async () => {
+    const store = new MemoryStore(four());
+    const { n, events } = notifier();
+    const res = await generateDeck({ store, notifier: n, now: () => NOW }, 'ABC123', 'h');
+    expect(res.created).toBe(true);
+    expect(store.round.phase).toBe('VOTING');
+    expect(events).toContain('ready:4');
   });
 
   it('passes the smallest submitted radius as the search area', async () => {

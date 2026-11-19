@@ -11,8 +11,8 @@ import { createApp } from '../src/app.js';
 import { hashToken } from '../src/lib/crypto.js';
 import { prisma } from '../src/lib/prisma.js';
 import { initSocket, stopExpiryJob } from '../src/modules/lobby/lobby.gateway.js';
-import { insertParticipant } from './helpers/db.js';
-import { cleanupEpic3Rooms, createTrackedLockedDeck } from './helpers/epic3.js';
+import { insertParticipant, insertRoom } from './helpers/db.js';
+import { cleanupEpic3Rooms, createdEpic3Rooms, createTrackedLockedDeck } from './helpers/epic3.js';
 import type { LockedDeckFixture } from './helpers/epic3.js';
 
 const app = createApp();
@@ -378,10 +378,37 @@ describe('POST /voting/ballot: guard order (contract 3.1)', () => {
     const c = await post(closed, closed.host.token, bodyFor(closed));
     expect([c.status, c.body.error.code]).toEqual([410, 'ROOM_CLOSED']);
 
-    const none = await createTrackedLockedDeck({ cardCount: 12 });
-    await prisma.round.update({ where: { id: none.round.id }, data: { phase: 'CANCELLED' } });
-    const n = await post(none, none.host.token, bodyFor(none));
+    const noneRoom = await insertRoom();
+    createdEpic3Rooms.add(noneRoom.roomCode);
+    const noneHostToken = `none-${Date.now()}`;
+    const noneHost = await insertParticipant(noneRoom.id, 'Host', { role: 'HOST' });
+    await prisma.participant.update({
+      where: { id: noneHost.id },
+      data: { sessionTokenHash: hashToken(noneHostToken) },
+    });
+    const n = await request(app)
+      .post(`${base(noneRoom.roomCode)}/ballot`)
+      .set(bearer(noneHostToken))
+      .send(bodyFor(closed));
     expect([n.status, n.body.error.code]).toEqual([409, 'CONTEXT_NOT_STARTED']);
+
+    const cancelled = await createTrackedLockedDeck({ cardCount: 12 });
+    const cancelledHostBody = bodyFor(cancelled);
+    const firstAccepted = await post(cancelled, cancelled.host.token, cancelledHostBody);
+    expect(firstAccepted.status).toBe(201);
+    await prisma.round.update({ where: { id: cancelled.round.id }, data: { phase: 'CANCELLED' } });
+    const retryAfterCancel = await post(cancelled, cancelled.host.token, cancelledHostBody);
+    expect(retryAfterCancel.status).toBe(200);
+    expect(retryAfterCancel.body.outcome).toBe('ALREADY_ACCEPTED');
+    const cancelledNewRes = await post(cancelled, cancelled.guests[0]!.token, bodyFor(cancelled));
+    expect([cancelledNewRes.status, cancelledNewRes.body.error.code]).toEqual([
+      409,
+      'ROUND_NOT_VOTING',
+    ]);
+    expect(cancelledNewRes.body.error.round).toMatchObject({
+      roundId: cancelled.round.id,
+      phase: 'CANCELLED',
+    });
 
     const notReady = await createTrackedLockedDeck({ cardCount: 12 });
     await prisma.round.update({ where: { id: notReady.round.id }, data: { phase: 'COLLECTING' } });
