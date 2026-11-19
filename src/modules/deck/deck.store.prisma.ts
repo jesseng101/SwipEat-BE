@@ -195,4 +195,8 @@ export const prismaDeckStore: DeckStore = {
   loadCandidates(area): Promise<Place[]> {
     return provider.findCandidates(area);
   },
+
+  async catalogIsEmpty(): Promise<boolean> {
+    return (await prisma.place.count()) === 0;
+  },
 };

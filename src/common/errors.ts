@@ -33,12 +33,22 @@ export type ErrorCode =
   | 'GENERATION_IN_PROGRESS'
   | 'NO_MATCHING_PLACES'
   | 'GENERATION_FAILED'
+  | 'CATALOG_UNAVAILABLE'
   | 'NOT_ROUND_PARTICIPANT'
   | 'DECK_INVALID'
   | 'ROUND_NOT_READY'
   | 'ALREADY_SUBMITTED_CONFLICT'
   | 'DECK_MISMATCH'
-  | 'INVALID_BALLOT';
+  | 'INVALID_BALLOT'
+  // EPIC 4 (API contract Epic 4)
+  | 'ROUND_NOT_VOTING'
+  | 'ABANDON_NOT_ALLOWED'
+  | 'ROUND_ALREADY_TERMINAL'
+  | 'INVALID_PHASE'
+  | 'REMATCH_REQUIRED'
+  | 'INSUFFICIENT_ACCEPTED_BALLOTS'
+  | 'REMATCH_ALREADY_DECLINED'
+  | 'NO_OPEN_REMATCH_REQUEST';
 
 export interface ErrorDetail {
   field: string;
@@ -139,6 +149,13 @@ export const noMatchingPlaces = () =>
 export const generationFailed = () =>
   new AppError('GENERATION_FAILED', 503, 'Could not generate the deck. Please try again.');
 
+export const catalogUnavailable = () =>
+  new AppError(
+    'CATALOG_UNAVAILABLE',
+    503,
+    'Place data is not available right now. Please try again later.',
+  );
+
 // EPIC 3 (API contract Epic 3 / Task 86 & 101)
 export const notRoundParticipant = () =>
   new AppError('NOT_ROUND_PARTICIPANT', 403, 'You are not part of the current round.');
@@ -166,3 +183,65 @@ export const deckMismatch = (fields: string[]) =>
   );
 export const invalidBallot = (details: ErrorDetail[]) =>
   new AppError('INVALID_BALLOT', 422, 'The ballot is not a valid, complete ballot.', details);
+
+// EPIC 4 (API contract Epic 4 & Lifecycle / Abandon)
+export interface RoundSnapshot {
+  roundId: string;
+  phase: string;
+  roomStateVersion: number;
+}
+
+export const roundNotVoting = (
+  round: RoundSnapshot,
+  message = 'This round is no longer accepting votes.',
+) =>
+  new AppError('ROUND_NOT_VOTING', 409, message, [{ field: 'phase', rule: 'not_voting' }], {
+    round,
+  });
+
+export const abandonNotAllowed = (
+  round: RoundSnapshot,
+  actualCount?: number,
+  message = 'Abandon is not allowed when 2 or more ballots have been accepted. Use Force Finish instead.',
+) =>
+  new AppError(
+    'ABANDON_NOT_ALLOWED',
+    409,
+    message,
+    actualCount !== undefined ? [{ field: 'acceptedCount', rule: 'max' }] : undefined,
+    { round },
+  );
+
+export const roundAlreadyTerminal = (
+  round: RoundSnapshot,
+  message = 'This round is already in a terminal state.',
+) =>
+  new AppError('ROUND_ALREADY_TERMINAL', 409, message, [{ field: 'phase', rule: round.phase }], {
+    round,
+  });
+
+export const invalidPhase = (
+  round: RoundSnapshot,
+  message = 'The round is not in the expected phase for this action.',
+) =>
+  new AppError('INVALID_PHASE', 409, message, [{ field: 'phase', rule: round.phase }], {
+    round,
+  });
+
+export const rematchAlreadyDeclined = (message = 'Rematch was already declined for this round.') =>
+  new AppError('REMATCH_ALREADY_DECLINED', 409, message);
+
+export const noOpenRematchRequest = (
+  message = 'There is no open rematch request for this round.',
+) => new AppError('NO_OPEN_REMATCH_REQUEST', 409, message);
+
+export const rematchRequired = (
+  message = 'This round has finished. Please use rematch to start a new round.',
+) =>
+  new AppError('REMATCH_REQUIRED', 409, message, [{ field: 'round', rule: 'USE_REMATCH_START' }]);
+
+export const insufficientAcceptedBallots = (
+  round: RoundSnapshot,
+  details?: ErrorDetail[],
+  message = 'At least 2 accepted ballots are required for Force Finish.',
+) => new AppError('INSUFFICIENT_ACCEPTED_BALLOTS', 409, message, details, { round });

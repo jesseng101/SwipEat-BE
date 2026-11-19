@@ -45,7 +45,7 @@ describe('several clients after the deck is ready', () => {
     for (const m of [host, ...guests]) {
       const [s, d] = await Promise.all([state(room.roomCode, m), getDeck(room.roomCode, m)]);
       expect(s.status).toBe(200);
-      expect(s.body.round.phase).toBe('DECK_READY');
+      expect(s.body.round.phase).toBe('VOTING');
       expect(s.body.deck).toEqual(gen.body.deck);
       expect(d.body.deck).toEqual(gen.body.deck);
     }

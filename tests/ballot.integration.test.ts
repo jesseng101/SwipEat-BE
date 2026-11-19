@@ -354,7 +354,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
     it('creates a room with a 1-card locked deck', async () => {
       const fixture = await createTrackedLockedDeck({ cardCount: 1 });
       expect(fixture.room.status).toBe('ACTIVE');
-      expect(fixture.round.phase).toBe('DECK_READY');
+      expect(fixture.round.phase).toBe('VOTING');
       expect(fixture.round.includedLockedAt).not.toBeNull();
       expect(fixture.deck.size).toBe(1);
       expect(fixture.deck.places).toHaveLength(1);
@@ -364,7 +364,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
     it('creates a room with a 12-card locked deck', async () => {
       const fixture = await createTrackedLockedDeck({ cardCount: 12 });
       expect(fixture.room.status).toBe('ACTIVE');
-      expect(fixture.round.phase).toBe('DECK_READY');
+      expect(fixture.round.phase).toBe('VOTING');
       expect(fixture.round.includedLockedAt).not.toBeNull();
       expect(fixture.deck.size).toBe(12);
       expect(fixture.deck.places).toHaveLength(12);
@@ -375,7 +375,7 @@ describe('E3-T02: Ballot and BallotChoice Prisma Data Model & Migration', () => 
     it('creates a room with a 20-card locked deck', async () => {
       const fixture = await createTrackedLockedDeck({ cardCount: 20 });
       expect(fixture.room.status).toBe('ACTIVE');
-      expect(fixture.round.phase).toBe('DECK_READY');
+      expect(fixture.round.phase).toBe('VOTING');
       expect(fixture.round.includedLockedAt).not.toBeNull();
       expect(fixture.deck.size).toBe(20);
       expect(fixture.deck.places).toHaveLength(20);
