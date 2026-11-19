@@ -13,8 +13,6 @@ This document is the agreement between Frontend, Backend and QA. FE mocks agains
 
 **EPIC 2** (context collection, criteria, Master Deck) is in [`api-contract-epic2.md`](api-contract-epic2.md); it builds on the conventions, errors and socket handshake defined here.
 
-**EPIC 4** (consensus result, tie roulette, Force Finish, Abandon Voting, Rematch) is in [`api-contract-epic4.md`](api-contract-epic4.md).
-
 ### Implementation status
 
 Every endpoint and event below carries one of these marks, so FE and QA know what they can already call:

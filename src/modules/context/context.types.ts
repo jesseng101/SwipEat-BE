@@ -111,9 +111,12 @@ export type BlockingReason =
   'TOO_FEW_PARTICIPANTS' | 'NOT_ENOUGH_SUBMISSIONS' | 'NO_MATCH_UNCHANGED';
 
 export interface RoundDto {
+  roundId: string;
   roundNo: number;
   phase: RoundPhase;
   startedAt: string;
+  previousRoundId?: string | null;
+  roomStateVersion: number;
 }
 
 export interface ContextStatusDto {

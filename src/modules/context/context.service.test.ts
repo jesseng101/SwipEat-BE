@@ -31,6 +31,9 @@ vi.mock('../../lib/prisma.js', () => ({
       update: vi.fn(),
       aggregate: vi.fn(),
     },
+    rematchRequest: { findFirst: vi.fn().mockResolvedValue(null) },
+    roundResult: { findUnique: vi.fn().mockResolvedValue(null) },
+    deckPlace: { findMany: vi.fn().mockResolvedValue([]) },
     roundParticipant: {
       findUnique: vi.fn(),
       findMany: vi.fn(),
@@ -345,7 +348,7 @@ describe('Context Service', () => {
       expect(prisma.criteriaRecord.deleteMany).toHaveBeenCalledWith({
         where: { roundId: 'round-1' },
       });
-      expect(contextEvents.cancelled).toHaveBeenCalledWith('room-1', 1);
+      expect(contextEvents.cancelled).toHaveBeenCalledWith('room-1', 1, 'round-1', 0);
     });
   });
 

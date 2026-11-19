@@ -69,8 +69,3 @@ export function emitRoundResolved(
  *    - Do NOT invent a fake endpoint or mock production call-site.
  * ============================================================================
  */
-export interface T05FinalizerIntegrationContract {
-  bumpHelperPath: 'src/modules/room/room-state-version.ts';
-  eventAdapter: typeof emitRoundResolved;
-  eventPayload: RoundResolvedEventPayload;
-}

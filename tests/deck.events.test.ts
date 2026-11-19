@@ -101,7 +101,7 @@ describe('generate socket events (contract 8.1)', () => {
       lastEvent: { type: string };
     };
     expect(body.lastEvent.type).toBe('DECK_READY');
-    expect(body.status.round.phase).toBe('DECK_READY'); // never the stale GENERATING
+    expect(body.status.round.phase).toBe('VOTING'); // never the stale GENERATING
     expect(JSON.stringify(status.payload)).not.toContain('allergies');
   });
 

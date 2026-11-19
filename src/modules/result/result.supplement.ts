@@ -14,6 +14,7 @@ import type {
 } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { toDeckPlaceDto } from '../context/context.mapper.js';
+import { loadVotingCounts } from '../voting/voting.counts.js';
 import { assertConsistentSnapshot } from './result.mapper.js';
 import type {
   Epic4StateDto,
@@ -122,6 +123,10 @@ export function toRematchRequestDto(
 /**
  * Loads the additive Epic 4 supplementary state for GET /context/state.
  * Isolated in this module to minimize changes to existing Epic 2 context logic.
+ *
+ * A corrupt stored result must not take the whole state endpoint down for every member of the
+ * room: the result card is dropped (logged) and the rest of the state is still served. The strict
+ * GET /round/result keeps the 500 for the same case.
  */
 export async function loadEpic4Supplement(
   db: PrismaClient | Prisma.TransactionClient,
@@ -134,66 +139,46 @@ export async function loadEpic4Supplement(
   }
 
   const isTerminalOutcome = round.phase === 'RESOLVED' || round.phase === 'NO_POSITIVE';
-  const isVoting = round.phase === 'VOTING';
 
-  const [roundResult, deckPlaces, votingCounts, rematchReq] = await Promise.all([
-    isTerminalOutcome && db.roundResult
-      ? db.roundResult.findUnique({ where: { roundId: round.id } })
-      : Promise.resolve(null),
-    isTerminalOutcome && db.roundResult && db.deckPlace
-      ? db.roundResult.findUnique({ where: { roundId: round.id } }).then((res) =>
-          res && db.deckPlace
-            ? db.deckPlace.findMany({
-                where: { deckId: res.deckId },
-                orderBy: { rank: 'asc' },
-              })
-            : [],
-        )
-      : Promise.resolve([]),
-    isVoting
-      ? Promise.all([
-          db.roundParticipant?.count
-            ? db.roundParticipant.count({
-                where: { roundId: round.id, excluded: false },
-              })
-            : Promise.resolve(0),
-          db.ballot?.count
-            ? db.ballot.count({
-                where: { roundId: round.id },
-              })
-            : Promise.resolve(0),
-        ])
-      : Promise.resolve([0, 0] as [number, number]),
-    db.rematchRequest?.findFirst
-      ? db.rematchRequest.findFirst({
-          where: { roundId: round.id },
-          orderBy: { createdAt: 'desc' },
-        })
-      : Promise.resolve(null),
+  const [roundResult, counts, rematchReq] = await Promise.all([
+    isTerminalOutcome ? db.roundResult.findUnique({ where: { roundId: round.id } }) : null,
+    round.phase === 'VOTING' ? loadVotingCounts(db, round.id) : null,
+    db.rematchRequest.findFirst({
+      where: { roundId: round.id },
+      orderBy: { createdAt: 'desc' },
+    }),
   ]);
 
-  const [includedCount, acceptedCount] = votingCounts;
-  const pendingCount = Math.max(0, includedCount - acceptedCount);
+  let resultPresentation: ResultPresentationDto | null = null;
+  if (roundResult) {
+    const deckPlaces = await db.deckPlace.findMany({
+      where: { deckId: roundResult.deckId },
+      orderBy: { rank: 'asc' },
+    });
+    try {
+      resultPresentation = toResultPresentationDto(roundResult, deckPlaces, round.phase);
+    } catch (err) {
+      console.error(`[result] Inconsistent stored result for round ${round.id}; omitting it:`, err);
+    }
+  }
 
-  const resultPresentation = toResultPresentationDto(roundResult, deckPlaces, round.phase);
-  const votingProgress = toVotingProgressDto({
-    phase: round.phase,
-    includedCount,
-    acceptedCount,
-  });
-  const hostActions = toHostActionsDto({
-    callerRole: caller.role,
-    roomStatus: room.status,
-    phase: round.phase,
-    acceptedCount,
-    pendingCount,
-  });
-  const rematchRequest = toRematchRequestDto(rematchReq);
+  const acceptedCount = counts?.acceptedCount ?? 0;
+  const pendingCount = counts?.pendingCount ?? 0;
 
   return {
     resultPresentation,
-    votingProgress,
-    hostActions,
-    rematchRequest,
+    votingProgress: toVotingProgressDto({
+      phase: round.phase,
+      includedCount: counts?.includedCount ?? 0,
+      acceptedCount,
+    }),
+    hostActions: toHostActionsDto({
+      callerRole: caller.role,
+      roomStatus: room.status,
+      phase: round.phase,
+      acceptedCount,
+      pendingCount,
+    }),
+    rematchRequest: toRematchRequestDto(rematchReq),
   };
 }

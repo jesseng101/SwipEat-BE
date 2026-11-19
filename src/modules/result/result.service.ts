@@ -12,7 +12,7 @@ import {
 import { ROOM_CODE_PATTERN } from '../../config/constants.js';
 import { hashToken } from '../../lib/crypto.js';
 import { prisma } from '../../lib/prisma.js';
-import { assertRoomAvailable } from '../context/context.state.js';
+import { assertRoomAvailable } from '../room/room.availability.js';
 import { toRoundResultDto } from './result.mapper.js';
 import type { RoundResultDto } from './result.types.js';
 
