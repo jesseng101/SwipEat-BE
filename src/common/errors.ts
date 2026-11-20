@@ -22,6 +22,7 @@ export type ErrorCode =
   | 'ROOM_CODE_UNAVAILABLE'
   | 'NOT_HOST'
   | 'NOT_IN_CURRENT_ROUND'
+  | 'NO_PREVIOUS_CRITERIA'
   | 'DECK_NOT_FOUND'
   | 'CONTEXT_NOT_STARTED'
   | 'NOT_ENOUGH_PARTICIPANTS'
@@ -227,6 +228,10 @@ export const invalidPhase = (
   new AppError('INVALID_PHASE', 409, message, [{ field: 'phase', rule: round.phase }], {
     round,
   });
+
+export const noPreviousCriteria = (
+  message = 'You have no submitted criteria from the previous round to copy.',
+) => new AppError('NO_PREVIOUS_CRITERIA', 409, message);
 
 export const rematchAlreadyDeclined = (message = 'Rematch was already declined for this round.') =>
   new AppError('REMATCH_ALREADY_DECLINED', 409, message);

@@ -257,7 +257,7 @@ All 🔒 = `Authorization: Bearer <participantToken>`. Host-only endpoints check
 | 5.4 | `POST /rooms/:roomCode/rematch/request`                   | any current room member   | `RESOLVED`, `NO_POSITIVE`         | ✅ [E4-T11] |
 | 5.5 | `POST /rooms/:roomCode/rematch/request/decline`           | current Host              | `RESOLVED`, `NO_POSITIVE`         | ✅ [E4-T11] |
 | 5.6 | `POST /rooms/:roomCode/rematch/start`                     | current Host              | `RESOLVED`, `NO_POSITIVE`         | ✅ [E4-T12] |
-| 5.7 | `POST /rooms/:roomCode/context/criteria/me/copy-previous` | the caller, included only | `COLLECTING` of a rematch round   | ⏳ [E4-T26] |
+| 5.7 | `POST /rooms/:roomCode/context/criteria/me/copy-previous` | the caller, included only | `COLLECTING` of a rematch round   | 🚧 [E4-T26] |
 
 There is **no** client "finalize" command and none that names a winner (FR-02). Auto-finalization runs inside the last accepted Submit Ballot transaction (§7.1).
 
@@ -410,7 +410,7 @@ Success `201` (first call) or `200` (repeat): `ContextStateDto` (EPIC 2 §4) of 
 
 **Plain `POST …/context/start` after a `RESOLVED` / `NO_POSITIVE` round** answers `409 REMATCH_REQUIRED` with `details: [{ "field": "round", "rule": "USE_REMATCH_START" }]`.
 
-### 5.7 Copy previous criteria – `POST /api/v1/rooms/:roomCode/context/criteria/me/copy-previous` 🔒 ⏳ [E4-T26] (FR-28, BR-25, AC-09.3, AC-09.6, VE-26)
+### 5.7 Copy previous criteria – `POST /api/v1/rooms/:roomCode/context/criteria/me/copy-previous` 🔒 🚧 [E4-T26] (FR-28, BR-25, AC-09.3, AC-09.6, VE-26)
 
 Each member's **own** opt-in, off by default. There is no Host endpoint and no way to copy for another member. No body.
 
@@ -419,9 +419,9 @@ Each member's **own** opt-in, off by default. There is no Host endpoint and no w
 - The caller has no `SUBMITTED` record in the previous round (new member, pending or excluded): `409 NO_PREVIOUS_CRITERIA`; the record stays `NOT_STARTED` (VE-26).
 - The copy is a normal draft: the member reviews it and must press Submit; all EPIC 2 validation and hard constraints run on submit (AC-09.3).
 
-Success `200`: `MyCriteriaDto` (EPIC 2 §4) with `status: "DRAFT"`. After commit: `criteria:updated` to the caller's other sockets and `context:status-changed` (`CRITERIA_SAVED`) as for any draft save (EPIC 2 §6.5).
+Success `200`: `{ "criteria": MyCriteriaDto }` (EPIC 2 §4, same shape as the §6.5 save-draft response) with `status: "DRAFT"`, `version` incremented if a record already existed and `submittedAt: null`. After commit: `criteria:updated` to the caller's other sockets and `context:status-changed` (`CRITERIA_SAVED`) as for any draft save (EPIC 2 §6.5).
 
-`GET …/context/criteria/me` returns `canCopyPreviousCriteria: true` only when this call would succeed, so the FE knows when to show the option.
+`GET …/context/criteria/me` returns `{ criteria, canCopyPreviousCriteria }`, with `canCopyPreviousCriteria: true` only when this call would succeed, so the FE knows when to show the option.
 
 ---
 
@@ -561,7 +561,7 @@ The EPIC 2 §5.1 guard, with the EPIC 4 additions:
 | EPIC 2 §3.1 ✅         | "Active round" replaced by "latest round" / "blocking active round" (§2.1 of this file); phase table gains `VOTING`…`NO_POSITIVE`                                                 | E4-T01 (done here) |
 | EPIC 2 §6.2 ✅         | Start: `RESOLVED` / `NO_POSITIVE` no longer answer `DECK_ALREADY_FINALIZED`; they answer `REMATCH_REQUIRED`; after `CANCELLED` it is the normal Start                             | E4-T09             |
 | EPIC 2 §6.8 / §6.10 ✅ | `DECK_READY` is a handoff: the round is `VOTING` after commit; deck GET and `DECK_ALREADY_FINALIZED` treat `VOTING` like `DECK_READY`                                             | E4-T23             |
-| EPIC 2 §4 ✅, §6.4 ⏳  | `RoundDto` additions (§2.2); `canCopyPreviousCriteria` on criteria GET                                                                                                            | E4-T02, E4-T26     |
+| EPIC 2 §4 ✅, §6.4 🚧  | `RoundDto` additions (§2.2); `canCopyPreviousCriteria` on criteria GET                                                                                                            | E4-T02, E4-T26     |
 | EPIC 3 §4.1…§4.4 ✅    | Allowed phase is `VOTING`. GET status / ballot-me also work in `FINALIZING`, `RESOLVED`, `NO_POSITIVE` so a submitted voter can read their roster and ballot after the round ends | E4-T23             |
 | EPIC 3 §3, §4.3 ✅     | New error `ROUND_NOT_VOTING` replaces `ROUND_NOT_READY` for a round that left `VOTING`; `ROUND_NOT_READY` stays for a round that has not reached `VOTING` yet                     | E4-T23             |
 | EPIC 3 §1.2 ✅         | The pending BA decision on departed voters is **closed** by BR-37: an accepted ballot whose participant left still counts (`participantId = NULL`)                                | E4-T05             |

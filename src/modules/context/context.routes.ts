@@ -8,6 +8,7 @@ import { buildContextOptions } from './context.options.js';
 import {
   authenticateParticipant,
   cancelContextCollection,
+  copyPreviousCriteria,
   findLatestRound,
   getContextStatus,
   loadContextState,
@@ -74,6 +75,19 @@ contextRouter.put('/rooms/:roomCode/context/criteria/me', async (req, res) => {
   const { room, participant } = await authenticateParticipant(roomCode, token);
   // Body validation runs in service after state checks (§5.1 step 7)
   const result = await saveDraftCriteria(room, participant, req.body);
+
+  res.status(200).json(result);
+});
+
+// ─── Epic 4 §5.7 Copy previous criteria (own opt-in) ────────────────────────
+
+contextRouter.post('/rooms/:roomCode/context/criteria/me/copy-previous', async (req, res) => {
+  const roomCode = parseRoomCode(req.params.roomCode);
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) throw invalidSession();
+
+  const { room, participant } = await authenticateParticipant(roomCode, token);
+  const result = await copyPreviousCriteria(room, participant);
 
   res.status(200).json(result);
 });
