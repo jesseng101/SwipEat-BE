@@ -4,7 +4,11 @@
 
 import type { Prisma, ResolutionMethod, ResolutionTrigger, RoundResult } from '@prisma/client';
 
-import { invalidPhase, roundAlreadyTerminal } from '../../common/errors.js';
+import {
+  insufficientAcceptedBallots,
+  invalidPhase,
+  roundAlreadyTerminal,
+} from '../../common/errors.js';
 import { assertRoomAvailable } from '../room/room.availability.js';
 import { bumpRoomStateVersion } from '../room/room-state-version.js';
 
@@ -70,12 +74,31 @@ export async function finalizeRound(
   });
   const deckPlaceIds = deck.places.map((p) => p.placeId);
 
-  // Freeze: every accepted ballot of the round. A ballot of a voter who left stays (BR-37).
+  // Freeze: every accepted ballot of the round and deck. A ballot of a voter who left stays
+  // (BR-37, participantId is NULL); a ballot of a participant excluded from the round never
+  // counts (AC-01.3).
   const ballots = await tx.ballot.findMany({
-    where: { roundId, deckId: deck.id },
+    where: {
+      roundId,
+      deckId: deck.id,
+      OR: [
+        { participantId: null },
+        { participant: { roundParticipants: { none: { roundId, excluded: true } } } },
+      ],
+    },
     orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }],
     include: { choices: { select: { placeId: true, decision: true } } },
   });
+
+  // No accepted ballot, no resolution (spec "Zero accepted ballots: not eligible for
+  // finalization", AC-07.3). The callers check this first; this keeps the invariant here too.
+  if (ballots.length === 0) {
+    throw insufficientAcceptedBallots(
+      { roundId: round.id, phase: round.phase, roomStateVersion: room.stateVersion },
+      [{ field: 'ballots', rule: 'NO_ACCEPTED_BALLOT' }],
+      'No accepted ballot exists, so this round cannot be finalized.',
+    );
+  }
 
   // Included roster: members still in the round plus counted ballots of voters who left.
   const stillIncluded = await tx.roundParticipant.count({ where: { roundId, excluded: false } });

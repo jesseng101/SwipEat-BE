@@ -135,6 +135,36 @@ describe('finalizeRound', () => {
     expect(result.winnerPlaceId).toBe(f.deck.places[3]!.placeId);
   });
 
+  it('refuses to finalize with zero accepted ballots and leaves the round in VOTING', async () => {
+    const f = await votingRound(2);
+    await expect(run(f.round.id, 'HOST_FORCE_FINISH')).rejects.toMatchObject({
+      code: 'INSUFFICIENT_ACCEPTED_BALLOTS',
+    });
+    expect((await prisma.round.findUniqueOrThrow({ where: { id: f.round.id } })).phase).toBe(
+      'VOTING',
+    );
+    expect(await prisma.roundResult.count({ where: { roundId: f.round.id } })).toBe(0);
+    expect((await prisma.room.findUniqueOrThrow({ where: { id: f.room.id } })).stateVersion).toBe(
+      0,
+    );
+  });
+
+  it('does not count the ballot of a participant who is excluded from the round', async () => {
+    const f = await votingRound(3);
+    const kept = [await vote(f, 0, [0]), await vote(f, 1, [0])];
+    await vote(f, 2, [5], 5);
+    await prisma.roundParticipant.update({
+      where: {
+        roundId_participantId: { roundId: f.round.id, participantId: f.participants[2]!.id },
+      },
+      data: { excluded: true },
+    });
+    const { result } = await run(f.round.id);
+    expect(result.acceptedVoterCount).toBe(2);
+    expect([...result.countedBallotIds].sort()).toEqual(kept.map((b) => b.id).sort());
+    expect(result.winnerPlaceId).toBe(f.deck.places[0]!.placeId);
+  });
+
   it('is idempotent: a second call returns the stored result and changes nothing', async () => {
     const f = await votingRound(2);
     await vote(f, 0, [0]);
