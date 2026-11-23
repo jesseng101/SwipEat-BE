@@ -108,7 +108,10 @@ describe('scoreConsensus – acceptance criteria', () => {
 describe('scoreConsensus – edge cases', () => {
   it('orders tiedTop by deck order, not by ballot order', () => {
     const deck = ['C', 'A', 'B'];
-    const r = scoreConsensus(deck, [ballot(['B', 'A'], null, deck), ballot(['A', 'B'], null, deck)]);
+    const r = scoreConsensus(deck, [
+      ballot(['B', 'A'], null, deck),
+      ballot(['A', 'B'], null, deck),
+    ]);
     expect(r.tiedTop).toEqual(['A', 'B']);
   });
 
@@ -118,7 +121,10 @@ describe('scoreConsensus – edge cases', () => {
   });
 
   it('ignores a Super Like on a place that is missing from the ballot choices', () => {
-    const b: ScorerBallot = { choices: [{ placeId: 'X', decision: 'LIKE' }], superLikePlaceId: 'Z' };
+    const b: ScorerBallot = {
+      choices: [{ placeId: 'X', decision: 'LIKE' }],
+      superLikePlaceId: 'Z',
+    };
     expect(scoreConsensus(DECK, [b]).scores).toEqual({ X: 1, Y: 0, Z: 0 });
   });
 

@@ -18,6 +18,10 @@ import type { BallotWithChoices } from '../ballot/ballot.types.js';
 import type { SubmitBallotInput } from './ballot.validation.js';
 import { emitVoteStatusChanged } from './voting.events.js';
 import { assertRoomAvailable } from '../room/room.availability.js';
+import { defaultFinalizationDeps } from '../consensus/finalization.deps.js';
+import { finalizeRound, type FinalizationResult } from '../consensus/finalization.service.js';
+import { emitRoundResolved } from '../result/result.events.js';
+import { loadVotingCounts } from './voting.counts.js';
 import { assertDeckIntegrity } from './voting.service.js';
 import type {
   AcceptedBallotDto,
@@ -225,10 +229,11 @@ export async function submitBallot(
   if (problems.length > 0) throw invalidBallot(problems);
 
   let created: BallotWithChoices;
+  let finalized: FinalizationResult | null;
   try {
-    created = await prisma.$transaction(async (tx) => {
+    ({ created, finalized } = await prisma.$transaction(async (tx) => {
       await assertBallotWriteAllowed(tx, room.id, round.id, participant.id);
-      return createAcceptedBallot(
+      const ballot = await createAcceptedBallot(
         {
           roundId: round.id,
           participantId: participant.id,
@@ -241,7 +246,15 @@ export async function submitBallot(
         },
         tx,
       );
-    });
+      // T06: the last pending voter closes the round in the same transaction, so the ballot and
+      // the result commit together or not at all (BR-14, BR-20). Room and round are already locked.
+      const { pendingCount } = await loadVotingCounts(tx, round.id);
+      const result =
+        pendingCount === 0
+          ? await finalizeRound(tx, round.id, 'ALL_SUBMITTED', defaultFinalizationDeps)
+          : null;
+      return { created: ballot, finalized: result };
+    }));
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError) {
       if (err.code === 'P2002') {
@@ -266,6 +279,15 @@ export async function submitBallot(
       err instanceof Error ? err.message : 'unknown error',
     );
   });
+
+  if (finalized?.created) {
+    emitRoundResolved(room.id, {
+      roundId: round.id,
+      roomStateVersion: finalized.roomStateVersion,
+      resultId: finalized.result.id,
+      phase: finalized.result.method === 'NONE' ? 'NO_POSITIVE' : 'RESOLVED',
+    });
+  }
 
   return {
     httpStatus: 201,

@@ -126,8 +126,15 @@ describe('Voting Lifecycle (E4-T23)', () => {
           room: { findUnique: vi.fn().mockResolvedValue(fakeRoom) },
           round: { findUnique: vi.fn().mockResolvedValue(fakeRound) },
           participant: { findUnique: vi.fn().mockResolvedValue(fakeParticipant) },
-          roundParticipant: { findUnique: vi.fn().mockResolvedValue({ excluded: false }) },
-          ballot: { create: vi.fn().mockResolvedValue(fakeCreatedBallot) },
+          // p2 is still pending, so this submit must not auto-finalize (E4-T06).
+          roundParticipant: {
+            findUnique: vi.fn().mockResolvedValue({ excluded: false }),
+            findMany: vi.fn().mockResolvedValue([{ participantId: 'p1' }, { participantId: 'p2' }]),
+          },
+          ballot: {
+            create: vi.fn().mockResolvedValue(fakeCreatedBallot),
+            findMany: vi.fn().mockResolvedValue([{ participantId: 'p1' }]),
+          },
           ballotChoice: { createMany: vi.fn().mockResolvedValue({ count: 2 }) },
         };
         return (cb as (tx: unknown) => Promise<unknown>)(tx);
