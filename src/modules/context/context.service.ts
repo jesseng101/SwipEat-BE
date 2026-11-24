@@ -15,6 +15,7 @@ import {
   notInCurrentRound,
   rematchRequired,
   roomNotFound,
+  criteriaAlreadySubmitted,
   noPreviousCriteria,
 } from '../../common/errors.js';
 import { MIN_ROUND_PARTICIPANTS, ROOM_CODE_PATTERN } from '../../config/constants.js';
@@ -515,7 +516,9 @@ export async function getMyCriteria(
     },
   });
 
-  const source = await findCopySource(prisma, activeRound, caller.id);
+  // A SUBMITTED record of this round is never replaced by a copy (E4-T26 review).
+  const source =
+    record?.status === 'SUBMITTED' ? null : await findCopySource(prisma, activeRound, caller.id);
   return {
     criteria: record ? toMyCriteriaDto(record) : null,
     canCopyPreviousCriteria: source !== null,
@@ -571,6 +574,8 @@ export async function copyPreviousCriteria(
     const existing = await tx.criteriaRecord.findUnique({
       where: { roundId_participantId: { roundId: latest.id, participantId: caller.id } },
     });
+    // Checked under the room lock: a Submit that committed first must stay submitted.
+    if (existing?.status === 'SUBMITTED') throw criteriaAlreadySubmitted();
     // Only the five criteria fields are copied. Status, version and submittedAt are the new
     // record's own: it is a normal DRAFT and must be submitted again (AC-09.3).
     const values = {

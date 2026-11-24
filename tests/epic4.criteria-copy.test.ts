@@ -192,6 +192,37 @@ describe('copy previous criteria (E4-T26)', () => {
     expect(again.body.criteria).toMatchObject({ ...prev, status: 'DRAFT', version: 3 });
   });
 
+  it('never overwrites criteria already SUBMITTED in this round (409), and GET says so', async () => {
+    const f = await createTrackedLockedDeck({ cardCount: 12, participantCount: 3 });
+    const me = f.guests[0]!;
+    await recordPrevious(f, me.id, 'SUBMITTED');
+    const next = await rematchRound(f);
+    await prisma.criteriaRecord.create({
+      data: {
+        roundId: next.id,
+        participantId: me.id,
+        ...prev,
+        radiusKm: 7,
+        status: 'SUBMITTED',
+        submittedAt: new Date(),
+        version: 2,
+      },
+    });
+
+    const res = await request(app).post(url(f, '/copy-previous')).set(auth(me.token));
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('CRITERIA_ALREADY_SUBMITTED');
+
+    const row = await prisma.criteriaRecord.findUniqueOrThrow({
+      where: { roundId_participantId: { roundId: next.id, participantId: me.id } },
+    });
+    expect(row).toMatchObject({ status: 'SUBMITTED', radiusKm: 7, version: 2 });
+    expect(row.submittedAt).not.toBeNull();
+
+    const get = await request(app).get(url(f, '')).set(auth(me.token));
+    expect(get.body.canCopyPreviousCriteria).toBe(false);
+  });
+
   it('refuses a closed room and a missing token', async () => {
     const f = await createTrackedLockedDeck({ cardCount: 12, participantCount: 3 });
     const me = f.guests[0]!;

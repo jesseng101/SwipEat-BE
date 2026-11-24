@@ -417,6 +417,7 @@ Each member's **own** opt-in, off by default. There is no Host endpoint and no w
 - Pre-conditions: caller is an included member of the current round; phase `COLLECTING`; the round has a `previousRoundId` (else `409 INVALID_PHASE`).
 - Copies the caller's **`SUBMITTED`** criteria of the previous round into the caller's new record as **`DRAFT`**. A previous `DRAFT` is never copied.
 - The caller has no `SUBMITTED` record in the previous round (new member, pending or excluded): `409 NO_PREVIOUS_CRITERIA`; the record stays `NOT_STARTED` (VE-26).
+- The caller's record in this round is already `SUBMITTED`: `409 CRITERIA_ALREADY_SUBMITTED`; the submitted record is never replaced. `GET …/criteria/me` then returns `canCopyPreviousCriteria = false`. A `DRAFT` may be replaced.
 - The copy is a normal draft: the member reviews it and must press Submit; all EPIC 2 validation and hard constraints run on submit (AC-09.3).
 
 Success `200`: `{ "criteria": MyCriteriaDto }` (EPIC 2 §4, same shape as the §6.5 save-draft response) with `status: "DRAFT"`, `version` incremented if a record already existed and `submittedAt: null`. After commit: `criteria:updated` to the caller's other sockets and `context:status-changed` (`CRITERIA_SAVED`) as for any draft save (EPIC 2 §6.5).
