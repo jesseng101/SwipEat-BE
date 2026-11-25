@@ -9,6 +9,7 @@ import {
   notRoundParticipant,
   roundNotReady,
   roundNotVoting,
+  AppError,
   type ErrorDetail,
 } from '../../common/errors.js';
 import { prisma } from '../../lib/prisma.js';
@@ -230,9 +231,20 @@ export async function submitBallot(
 
   let created: BallotWithChoices;
   let finalized: FinalizationResult | null;
+  let acceptedMeanwhile: BallotWithChoices | null = null;
   try {
     ({ created, finalized } = await prisma.$transaction(async (tx) => {
-      await assertBallotWriteAllowed(tx, room.id, round.id, participant.id);
+      try {
+        await assertBallotWriteAllowed(tx, room.id, round.id, participant.id);
+      } catch (err) {
+        // A duplicate of the last ballot may find the round already closed by its twin. Availability
+        // and membership are still enforced above; only the closed phase falls back to idempotency.
+        if (err instanceof AppError && err.code === 'ROUND_NOT_VOTING') {
+          acceptedMeanwhile = await findAcceptedBallot(round.id, participant.id);
+          if (acceptedMeanwhile) return { created: acceptedMeanwhile, finalized: null };
+        }
+        throw err;
+      }
       const ballot = await createAcceptedBallot(
         {
           roundId: round.id,
@@ -271,6 +283,9 @@ export async function submitBallot(
     }
     throw err;
   }
+
+  const meanwhile = acceptedMeanwhile as BallotWithChoices | null;
+  if (meanwhile) return resolveExisting(meanwhile);
 
   // Only after commit, and only for a first acceptance. A failed emit must not fail the request.
   void emitVoteStatusChanged(room.id, round.id).catch((err: unknown) => {

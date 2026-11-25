@@ -135,6 +135,38 @@ describe('E4-T06 auto-finalize in Submit Ballot', () => {
   });
 });
 
+describe('E4-T06 duplicate of the last ballot', () => {
+  it('two identical final submits: one 201, one 200 ALREADY_ACCEPTED, one ballot, one result', async () => {
+    const f = await votingFixture(3);
+    await submit(f, 0, ballot(f, [0]));
+    await submit(f, 1, ballot(f, [0]));
+    const body = ballot(f, [0]);
+
+    // Hold the room row lock so both requests pass the pre-transaction lookup before either commits.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const locked = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${f.room.id}::uuid FOR UPDATE`;
+        await gate;
+      },
+      { timeout: 20000 },
+    );
+    await new Promise((r) => setTimeout(r, 200));
+    const a = submit(f, 2, body).then((r) => r);
+    const b = submit(f, 2, body).then((r) => r);
+    await new Promise((r) => setTimeout(r, 500));
+    release();
+    await locked;
+    const res = await Promise.all([a, b]);
+
+    expect(res.map((r) => r.status).sort()).toEqual([200, 201]);
+    expect(res.find((r) => r.status === 200)!.body.outcome).toBe('ALREADY_ACCEPTED');
+    expect(await prisma.ballot.count({ where: { roundId: f.round.id } })).toBe(3);
+    expect(await resultCount(f)).toBe(1);
+  });
+});
+
 describe('E4-T10 Force Finish', () => {
   it('finishes with 2 of 3 ballots (201), pending voter never counts as Pass', async () => {
     const f = await votingFixture(3);
