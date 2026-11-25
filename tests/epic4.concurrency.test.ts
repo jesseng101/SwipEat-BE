@@ -68,6 +68,37 @@ describe('E4-T13 concurrency', () => {
     expect(await prisma.ballot.count({ where: { roundId: f.round.id } })).toBe(1);
   });
 
+  it('duplicate of the final ballot, overlap controlled: one 201, one 200 ALREADY_ACCEPTED, one ballot, one result', async () => {
+    const f = await votingFixture(3);
+    await submit(f, 0, [0]);
+    await submit(f, 1, [0]);
+
+    // Hold the room lock so both requests pass the pre-transaction lookup before either commits.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const locked = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${f.room.id}::uuid FOR UPDATE`;
+        await gate;
+      },
+      { timeout: 20000 },
+    );
+    await new Promise((r) => setTimeout(r, 200));
+    const a = submit(f, 2, [0]).then((r) => r);
+    const b = submit(f, 2, [0]).then((r) => r);
+    await new Promise((r) => setTimeout(r, 500));
+    release();
+    await locked;
+    const res = await Promise.all([a, b]);
+
+    expect(res.map((r) => r.status).sort()).toEqual([200, 201]);
+    expect(res.find((r) => r.status === 200)!.body.outcome).toBe('ALREADY_ACCEPTED');
+    expect(
+      await prisma.ballot.count({ where: { roundId: f.round.id, participantId: f.guests[1]!.id } }),
+    ).toBe(1);
+    expect(await results(f)).toBe(1);
+  });
+
   it('two Force Finish calls at once create one result, one 201 and one 200', async () => {
     const f = await votingFixture(3);
     await submit(f, 1, [0]);
