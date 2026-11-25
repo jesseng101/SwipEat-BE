@@ -2,7 +2,7 @@
 
 |              |                                                                                                                                                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Version**  | v0.2 – 19 Nov 2026 (aligned with the code merged to `dev`)                                                                                                                                                               |
+| **Version**  | v0.3 – 25 Nov 2026 (implementation status; release acceptance pending)                                                                                                                                                               |
 | **Owner**    | Nguyễn Anh Thy (Tech Lead) – task E4-T01                                                                                                                                                                                 |
 | **Scope**    | EPIC 4 – Round phases, automatic finalization, tie roulette, Host Force Finish, Abandon Voting, group result, Rematch, individual criteria copy                                                                          |
 | **Based on** | Epic 4 Requirement Specification **v1.1** (BA, 16 Nov 2026; file `SwipEat_Epic_4_Requirement_Specification_v2.docx`) – BR, FR, AC, VE and decision ids (D-xx) refer to it                                                |
@@ -10,7 +10,7 @@
 
 Same rules as the EPIC 1–3 contracts: FE mocks against it, QA writes expected results from it, BE implements it. **A PR that changes a request/response shape, an error code or a socket event must update this file in the same PR and tell the FE.**
 
-Status marks (✅ merged · 🚧 open PR · ⏳ not built – task id in brackets) work as in EPIC 1. At v0.2: ✅ result API and its socket adapter (E4-T07/T08), lifecycle guards and Abandon Voting (E4-T09/T23/T25), rematch request / decline / start (E4-T11/T12) and the schema (E4-T02); ⏳ finalization (E4-T05/T06, so nothing emits `round:resolved` yet), Force Finish (E4-T10) and criteria copy (E4-T26).
+Status marks (✅ merged · 🚧 open PR · ⏳ not built – task id in brackets) work as in EPIC 1. At v0.3: ✅ schema (E4-T02), result API/socket adapter (E4-T07/T08), lifecycle guards/Abandon (E4-T09/T23/T25), rematch APIs (E4-T11/T12), and atomic finalization service (E4-T05, #54, `92755c3512fec2ce016f41a463eb98da69c41150`). 🚧 automatic finalization/Force Finish (E4-T06/T10, #55), criteria copy (E4-T26, #56), and reviewed concurrency evidence (#57). These open dependencies must be verified and merged before v1.0; a callable finalization service alone does not establish end-to-end auto-finalization. Frontend T17/T18/T28 and T21 test implementation are local review work. T20/T27, actual real-stack E2E and staging smoke evidence remain release gates.
 
 ---
 
@@ -252,12 +252,12 @@ All 🔒 = `Authorization: Bearer <participantToken>`. Host-only endpoints check
 | #   | Method & path                                             | Who                       | Allowed phase of the latest round | Status      |
 | --- | --------------------------------------------------------- | ------------------------- | --------------------------------- | ----------- |
 | 5.1 | `GET /rooms/:roomCode/round/result`                       | any current room member   | any (reads state)                 | ✅ [E4-T07] |
-| 5.2 | `POST /rooms/:roomCode/round/force-finish`                | current Host              | `VOTING`                          | ⏳ [E4-T10] |
+| 5.2 | `POST /rooms/:roomCode/round/force-finish`                | current Host              | `VOTING`                          | 🚧 [E4-T10, #55] |
 | 5.3 | `POST /rooms/:roomCode/round/abandon`                     | current Host              | `VOTING`                          | ✅ [E4-T25] |
 | 5.4 | `POST /rooms/:roomCode/rematch/request`                   | any current room member   | `RESOLVED`, `NO_POSITIVE`         | ✅ [E4-T11] |
 | 5.5 | `POST /rooms/:roomCode/rematch/request/decline`           | current Host              | `RESOLVED`, `NO_POSITIVE`         | ✅ [E4-T11] |
 | 5.6 | `POST /rooms/:roomCode/rematch/start`                     | current Host              | `RESOLVED`, `NO_POSITIVE`         | ✅ [E4-T12] |
-| 5.7 | `POST /rooms/:roomCode/context/criteria/me/copy-previous` | the caller, included only | `COLLECTING` of a rematch round   | ⏳ [E4-T26] |
+| 5.7 | `POST /rooms/:roomCode/context/criteria/me/copy-previous` | the caller, included only | `COLLECTING` of a rematch round   | 🚧 [E4-T26, #56] |
 
 There is **no** client "finalize" command and none that names a winner (FR-02). Auto-finalization runs inside the last accepted Submit Ballot transaction (§7.1).
 
@@ -305,7 +305,7 @@ Rules:
 
 Errors: guard §8.1 steps 1–4.
 
-### 5.2 Force Finish – `POST /api/v1/rooms/:roomCode/round/force-finish` 🔒 ⏳ [E4-T10] (UC-02, FR-12…FR-17, AC-04.1…04.7, AC-05.x)
+### 5.2 Force Finish – `POST /api/v1/rooms/:roomCode/round/force-finish` 🔒 🚧 [E4-T10, #55] (UC-02, FR-12…FR-17, AC-04.1…04.7, AC-05.x)
 
 The Host ends voting early. The FE shows the mandatory confirmation (WF-02) first; the server accepts only the confirmed call (BR-13).
 
@@ -410,7 +410,7 @@ Success `201` (first call) or `200` (repeat): `ContextStateDto` (EPIC 2 §4) of 
 
 **Plain `POST …/context/start` after a `RESOLVED` / `NO_POSITIVE` round** answers `409 REMATCH_REQUIRED` with `details: [{ "field": "round", "rule": "USE_REMATCH_START" }]`.
 
-### 5.7 Copy previous criteria – `POST /api/v1/rooms/:roomCode/context/criteria/me/copy-previous` 🔒 ⏳ [E4-T26] (FR-28, BR-25, AC-09.3, AC-09.6, VE-26)
+### 5.7 Copy previous criteria – `POST /api/v1/rooms/:roomCode/context/criteria/me/copy-previous` 🔒 🚧 [E4-T26, #56] (FR-28, BR-25, AC-09.3, AC-09.6, VE-26)
 
 Each member's **own** opt-in, off by default. There is no Host endpoint and no way to copy for another member. No body.
 
@@ -435,7 +435,7 @@ Target of every event below: `room:<roomId>` – all current members, including 
 
 | Event                 | Payload                                                                                                               | Sent when                                                                         | FE behaviour                                                                                                      | Task                                      |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `round:resolved`      | `{ roundId, roomStateVersion, resultId, phase }` (`phase` = `RESOLVED` \| `NO_POSITIVE`)                              | A result was committed (`ALL_SUBMITTED` or `HOST_FORCE_FINISH`)                   | Refetch §5.1, go to the result route. A voter who has not submitted sees WF-06 (§7.2)                             | E4-T08 ✅ (adapter) / E4-T05 ⏳ (emitter) |
+| `round:resolved`      | `{ roundId, roomStateVersion, resultId, phase }` (`phase` = `RESOLVED` \| `NO_POSITIVE`)                              | A result was committed (`ALL_SUBMITTED` or `HOST_FORCE_FINISH`)                   | Refetch §5.1, go to the result route. A voter who has not submitted sees WF-06 (§7.2)                             | E4-T08 ✅ (adapter) / E4-T05 ✅ (service) / E4-T06 🚧 (auto caller) |
 | `round:abandoned`     | `{ roundId, roomStateVersion }`                                                                                       | §5.3 committed (`CANCELLED`)                                                      | Clear EPIC 3 drafts, go to the Lobby. A pending voter sees WF-06 (abandoned variant)                              | E4-T25 ✅                                 |
 | `round:phase-changed` | `{ roundId, roomStateVersion, phase }`                                                                                | **Reserved.** Only if `FINALIZING` / `TIE_ROULETTE` are ever committed separately | Show the "Resolving…" view; refetch §5.1                                                                          | –                                         |
 | `rematch:requested`   | `{ roundId, roomStateVersion, requestId, requestedByParticipantId }`                                                  | §5.4 created a request                                                            | Refetch §5.1 and `context/state`. Current Host sees the request banner; the requester sees "Waiting for the Host" | E4-T11 ✅                                 |
@@ -614,3 +614,15 @@ The EPIC 2 §5.1 guard, with the EPIC 4 additions:
 | ------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0.2     | 2026-11-19 | Aligned with the merged code (#45, #51, #52, #53). **Result endpoint is strict** (3 / 12 keys, BR-33); cards, progress, Host controls and rematch request moved to `context/state.epic4` (§4.1.1). Pending rule (§4.1.1, §7.1). Abandon replay only for a round that had a deck; `confirm: false` is `400`; `excludedPlaceIds` are catalog `placeId`s; version filter only for EPIC 4 events; `context:cancelled` carries `roundId` / `roomStateVersion`; status marks updated. |
 | 0.1     | 2026-11-17 | First draft (E4-T01) for spec v1.1: 10-value `RoundPhase`, latest vs blocking round, strict peer result payload, seven endpoints, six events, error mapping. All ⏳.                                                                                                                                                                                                                                                                                                            |
+
+### v0.3 release gate and frontend lifecycle (AB#149)
+
+The result endpoint remains strict: **3 keys without a committed result, 12 with one**. Snapshot cards, voting progress, current Host actions and rematch request remain in `context/state.epic4`; no score, draw index or participant choices are added to this endpoint. No new endpoint or backend phase is introduced for frontend reconciliation.
+
+The frontend owns one result observer per Vote/Submitted/Lobby/Result route. Events only invalidate; apply a result/context pair after matching round ID, version and phase, retrying one mismatched pair. `ROUND_RECONCILING` and `ROUND_ENDED` are frontend-only states. Before showing “not accepted”, read the caller's own ballot and verify its round/deck scope. An unavailable read keeps submission locked. An accepted ballot remains accepted even when its POST response was lost. Cancellation returns to normal Lobby Start; only the old participant/round's local data is cleared. Roulette animates the persisted winner; it never performs another draw.
+
+**v1.0 is withheld** until the accepted full FE/BE SHAs, CI run, six real-stack flow results (including zero retries), QA/T20/T27 evidence and three staging smoke outcomes are recorded. Staging follows `dev` (Render/Neon and existing Vercel workflow); use existing additive migrations with `prisma migrate deploy`, without a new staging branch, reset or reseed. The FE handoff is `docs/epic4-release.md`. No deployment or smoke run is claimed by this status update.
+
+| Version | Date | Change |
+| --- | --- | --- |
+| 0.3 | 2026-11-25 | Correct E4-T05 finalization-service status after #54; distinguish open #55/#56/#57 dependencies, document frontend lifecycle/roulette integration and explicit v1.0 acceptance gates (AB#149). Wire format remains unchanged. |
