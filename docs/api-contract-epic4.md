@@ -180,6 +180,7 @@ interface Epic4StateDto {
   resultPresentation: ResultPresentationDto | null; // only RESOLVED / NO_POSITIVE
   votingProgress: VotingProgressDto | null; // only while VOTING
   hostActions: HostActionsDto | null; // only for the CURRENT Host, only while VOTING and room ACTIVE
+  rematchExcludedPlaceCount: number | null; // current Host, active room, committed result; includes Hosts outside the roster
   rematchRequest: RematchRequestDto | null; // §5.4, see below
 }
 
@@ -212,6 +213,7 @@ interface RematchRequestDto {
 
 Rules:
 
+- `rematchExcludedPlaceCount` is the number of places in the locked deck of the committed result (FR-40). It grants no deck access and is `null` for guests and outside an active room with a valid committed result.
 - `epic4` is `null` in the Lobby (`round: null`).
 - **Who is pending (one rule for Abandon, `hostActions`, `votingProgress` and auto-finalization).** Pending = a current member of the locked included roster **without** an accepted ballot. A member who leaves without submitting is no longer an included voter, so the round can still reach "all included submitted". A member who submitted and then left keeps their ballot, which still counts (`participantId = NULL`, BR-37). BE: `loadVotingCounts`. (BA is asked to confirm, §10.3 #4.)
 - `rematchRequest` is the latest request of the finished round. While a rematch round is `COLLECTING` it still shows the request of the previous round (`ACCEPTED` / `DECLINED`).
