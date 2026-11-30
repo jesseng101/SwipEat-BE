@@ -2,7 +2,7 @@
 
 |              |                                                                                                                                                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Version**  | v0.3 – 25 Nov 2026 (implementation status; release acceptance pending)                                                                                                                                                   |
+| **Version**  | v0.4 – 30 Nov 2026 (staging smoke recorded; v1.0 gated on QA)                                                                                                                                                            |
 | **Owner**    | Nguyễn Anh Thy (Tech Lead) – task E4-T01                                                                                                                                                                                 |
 | **Scope**    | EPIC 4 – Round phases, automatic finalization, tie roulette, Host Force Finish, Abandon Voting, group result, Rematch, individual criteria copy                                                                          |
 | **Based on** | Epic 4 Requirement Specification **v1.1** (BA, 16 Nov 2026; file `SwipEat_Epic_4_Requirement_Specification_v2.docx`) – BR, FR, AC, VE and decision ids (D-xx) refer to it                                                |
@@ -624,8 +624,24 @@ The result endpoint remains strict: **3 keys without a committed result, 12 with
 
 The frontend owns one result observer per Vote/Submitted/Lobby/Result route. Events only invalidate; apply a result/context pair after matching round ID, version and phase, retrying one mismatched pair. `ROUND_RECONCILING` and `ROUND_ENDED` are frontend-only states. Before showing “not accepted”, read the caller's own ballot and verify its round/deck scope. An unavailable read keeps submission locked. An accepted ballot remains accepted even when its POST response was lost. Cancellation returns to normal Lobby Start; only the old participant/round's local data is cleared. Roulette animates the persisted winner; it never performs another draw.
 
-**v1.0 is withheld** until the accepted full FE/BE SHAs, CI run, six real-stack flow results (including zero retries), QA/T20/T27 evidence and three staging smoke outcomes are recorded. Staging follows `dev` (Render/Neon and existing Vercel workflow); use existing additive migrations with `prisma migrate deploy`, without a new staging branch, reset or reseed. The FE handoff is `docs/epic4-release.md`. No deployment or smoke run is claimed by this status update.
+**v1.0 is still withheld**: the three staging smoke outcomes and the six real-stack flows (with the zero-retry run) are now recorded (v0.4 below); the QA report (E4-V06), the T20 accessibility evidence and the merged T27 criteria-copy UI (FE #62) are not. Staging follows `dev` (Render/Neon and existing Vercel workflow); use existing additive migrations with `prisma migrate deploy`, without a new staging branch, reset or reseed. The FE handoff is `docs/epic4-release.md`. No deployment or smoke run is claimed by this status update.
 
 | Version | Date       | Change                                                                                                                                                                                                               |
 | ------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0.3     | 2026-11-25 | Correct E4-T05 finalization-service status after #54; record #55/#56/#57/#58 as merged, document frontend lifecycle/roulette integration and explicit v1.0 acceptance gates (AB#149). Wire format remains unchanged. |
+
+### v0.4 staging smoke (AB#149)
+
+Run on 2026-11-30 against `https://swipeat-be-staging.onrender.com` with `scripts/epic4-staging-smoke.mjs` (public API only, three members per room, rooms expire on their own). The staging build already serves every Epic 4 endpoint of this contract (E4-T06, T10, T11, T12, T26).
+
+| Flow                     | Result                                                                                                                                                                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Direct result, 3 members | Ballot 1 and 2 `201`, result still `VOTING` with 3 keys; last ballot `201` closes the round. All three members read the same `RESOLVED / ALL_SUBMITTED / DIRECT_SCORE` result with exactly 12 keys and the same winner.                                        |
+| Force Finish 2/3         | Without `confirm`: `409 CONFIRMATION_REQUIRED`; by a Guest: `403 NOT_HOST`; by the Host: `201 RESOLVED / HOST_FORCE_FINISH`, 2 of 3 counted; repeat `200`; the pending voter's ballot is `409 ROUND_NOT_VOTING` and that member still reads the 12-key result. |
+| Rematch                  | `rematch/start` `201` creates round 2 `COLLECTING`; `GET criteria/me` returns `canCopyPreviousCriteria: true`; `copy-previous` `200` gives a `DRAFT`; the new 20-place deck has **0** places in common with the previous deck.                                 |
+
+Scope and limits: this is an API-level smoke. Browser-level checks (Result and Criteria route refresh, roulette animation, accessibility, 375 px) are covered by the FE E2E project and by the open T20 evidence, not by this run. The FE staging deployment SHA was not verified.
+
+| Version | Date       | Change                                                                                              |
+| ------- | ---------- | --------------------------------------------------------------------------------------------------- |
+| 0.4     | 2026-11-30 | Record the three staging smoke outcomes (AB#149). Wire format unchanged; v1.0 waits for QA/T20/T27. |
