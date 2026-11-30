@@ -38,6 +38,7 @@ describe('loadEpic4Supplement – corrupt stored result', () => {
       votingProgress: null,
       hostActions: null,
       rematchRequest: null,
+      rematchExcludedPlaceCount: null,
     });
   });
 });

@@ -147,6 +147,7 @@ export async function loadEpic4Supplement(
   ]);
 
   let resultPresentation: ResultPresentationDto | null = null;
+  let rematchExcludedPlaceCount: number | null = null;
   if (roundResult) {
     const deckPlaces = await db.deckPlace.findMany({
       where: { deckId: roundResult.deckId },
@@ -154,6 +155,9 @@ export async function loadEpic4Supplement(
     });
     try {
       resultPresentation = toResultPresentationDto(roundResult, deckPlaces, round.phase);
+      if (caller.role === 'HOST' && room.status === 'ACTIVE' && deckPlaces.length > 0) {
+        rematchExcludedPlaceCount = deckPlaces.length;
+      }
     } catch (err) {
       console.error(`[result] Inconsistent stored result for round ${round.id}; omitting it:`, err);
     }
@@ -177,5 +181,6 @@ export async function loadEpic4Supplement(
       pendingCount,
     }),
     rematchRequest: toRematchRequestDto(rematchReq),
+    rematchExcludedPlaceCount,
   };
 }
