@@ -15,6 +15,8 @@ import {
   notInCurrentRound,
   rematchRequired,
   roomNotFound,
+  criteriaAlreadySubmitted,
+  noPreviousCriteria,
 } from '../../common/errors.js';
 import { MIN_ROUND_PARTICIPANTS, ROOM_CODE_PATTERN } from '../../config/constants.js';
 import { hashToken } from '../../lib/crypto.js';
@@ -487,7 +489,7 @@ export async function cancelContextCollection(room: Room, caller: Participant): 
 export async function getMyCriteria(
   room: Room,
   caller: Participant,
-): Promise<{ criteria: MyCriteriaDto | null }> {
+): Promise<{ criteria: MyCriteriaDto | null; canCopyPreviousCriteria: boolean }> {
   const activeRound = await findActiveRound(room.id);
   if (!activeRound) {
     throw contextNotStarted();
@@ -514,9 +516,101 @@ export async function getMyCriteria(
     },
   });
 
+  // A SUBMITTED record of this round is never replaced by a copy (E4-T26 review).
+  const source =
+    record?.status === 'SUBMITTED' ? null : await findCopySource(prisma, activeRound, caller.id);
   return {
     criteria: record ? toMyCriteriaDto(record) : null,
+    canCopyPreviousCriteria: source !== null,
   };
+}
+
+// ─── E4-T26: copy my own previous SUBMITTED criteria into a private DRAFT (BR-25) ───
+
+/** The caller's SUBMITTED record of the previous round, only while a rematch round collects. */
+async function findCopySource(
+  db: Pick<typeof prisma, 'criteriaRecord'>,
+  round: Round,
+  participantId: string,
+): Promise<CriteriaRecord | null> {
+  if (round.phase !== 'COLLECTING' || !round.previousRoundId) return null;
+  return db.criteriaRecord.findFirst({
+    where: { roundId: round.previousRoundId, participantId, status: 'SUBMITTED' },
+  });
+}
+
+export async function copyPreviousCriteria(
+  room: Room,
+  caller: Participant,
+): Promise<{ criteria: MyCriteriaDto }> {
+  const { record, statusChanged } = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${room.id}::uuid FOR UPDATE`;
+    const dbRoom = await tx.room.findUnique({ where: { id: room.id } });
+    if (!dbRoom) throw roomNotFound();
+    assertRoomAvailable(dbRoom, new Date());
+
+    const latest = await tx.round.findFirst({
+      where: { roomId: room.id },
+      orderBy: { roundNo: 'desc' },
+    });
+    if (!latest || latest.phase === 'CANCELLED') throw contextNotStarted();
+
+    const rp = await tx.roundParticipant.findUnique({
+      where: { roundId_participantId: { roundId: latest.id, participantId: caller.id } },
+    });
+    if (!rp || rp.excluded) throw notInCurrentRound();
+
+    if (latest.phase !== 'COLLECTING' || !latest.previousRoundId) {
+      throw invalidPhase({
+        roundId: latest.id,
+        phase: latest.phase,
+        roomStateVersion: dbRoom.stateVersion,
+      });
+    }
+
+    const source = await findCopySource(tx, latest, caller.id);
+    if (!source) throw noPreviousCriteria();
+
+    const existing = await tx.criteriaRecord.findUnique({
+      where: { roundId_participantId: { roundId: latest.id, participantId: caller.id } },
+    });
+    // Checked under the room lock: a Submit that committed first must stay submitted.
+    if (existing?.status === 'SUBMITTED') throw criteriaAlreadySubmitted();
+    // Only the five criteria fields are copied. Status, version and submittedAt are the new
+    // record's own: it is a normal DRAFT and must be submitted again (AC-09.3).
+    const values = {
+      radiusKm: source.radiusKm,
+      budget: source.budget,
+      cuisines: source.cuisines,
+      dietary: source.dietary,
+      allergies: source.allergies,
+      status: 'DRAFT' as const,
+      submittedAt: null,
+    };
+    const saved = existing
+      ? await tx.criteriaRecord.update({
+          where: { roundId_participantId: { roundId: latest.id, participantId: caller.id } },
+          data: { ...values, version: { increment: 1 } },
+        })
+      : await tx.criteriaRecord.create({
+          data: { roundId: latest.id, participantId: caller.id, ...values, version: 1 },
+        });
+    return { record: saved, statusChanged: !existing || existing.status !== 'DRAFT' };
+  });
+
+  const criteriaDto = toMyCriteriaDto(record);
+  contextEvents.criteriaUpdated(caller.id, criteriaDto);
+  if (statusChanged) {
+    const round = await findActiveRound(room.id);
+    if (round) {
+      contextEvents.statusChanged(room.id, await loadContextStatus(room, round), {
+        type: 'CRITERIA_SAVED',
+        participantId: caller.id,
+        nickname: caller.nickname,
+      });
+    }
+  }
+  return { criteria: criteriaDto };
 }
 
 export async function saveDraftCriteria(
