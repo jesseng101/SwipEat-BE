@@ -76,6 +76,7 @@ export interface Epic4StateDto {
   votingProgress: VotingProgressDto | null;
   hostActions: HostActionsDto | null;
   rematchRequest: RematchRequestDto | null;
+  rematchExcludedPlaceCount: number | null;
 }
 
 // ─── Realtime Event (E4-T08) ────────────────────────────────────────────────

@@ -187,83 +187,87 @@ describe('Result Routes (GET /api/v1/rooms/:roomCode/round/result)', () => {
   });
 
   describe('GET /context/state with Epic 4 additive object', () => {
-    it('returns additive epic4 state object with presentation, progress, hostActions, rematchRequest', async () => {
-      vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(mockParticipant as never);
-      vi.mocked(prisma.round.findFirst).mockResolvedValueOnce({
-        id: 'round-uuid-1',
-        roomId: mockRoom.id,
-        roundNo: 1,
-        phase: 'RESOLVED',
-        startedAt: new Date('2026-11-17T11:00:00Z'),
-        includedLockedAt: new Date('2026-11-17T11:30:00Z'),
-        lastNoMatchFingerprint: null,
-      } as never);
+    it.each(['HOST', 'GUEST'] as const)(
+      'singles out the %s outside the roster for the Rematch exclusion count',
+      async (role) => {
+        const caller = { ...mockParticipant, role };
+        vi.mocked(prisma.participant.findUnique).mockResolvedValueOnce(caller as never);
+        vi.mocked(prisma.round.findFirst).mockResolvedValueOnce({
+          id: 'round-uuid-1',
+          roomId: mockRoom.id,
+          roundNo: 1,
+          phase: 'RESOLVED',
+          startedAt: new Date('2026-11-17T11:00:00Z'),
+          includedLockedAt: new Date('2026-11-17T11:30:00Z'),
+          lastNoMatchFingerprint: null,
+        } as never);
 
-      vi.mocked(prisma.participant.findMany).mockResolvedValueOnce([mockParticipant as never]);
-      vi.mocked(prisma.roundParticipant.findMany).mockResolvedValueOnce([
-        { participantId: mockParticipant.id, roundId: 'round-uuid-1', excluded: false } as never,
-      ]);
-      vi.mocked(prisma.criteriaRecord.findMany).mockResolvedValueOnce([]);
+        vi.mocked(prisma.participant.findMany).mockResolvedValueOnce([caller as never]);
+        vi.mocked(prisma.roundParticipant.findMany).mockResolvedValueOnce([]);
+        vi.mocked(prisma.criteriaRecord.findMany).mockResolvedValueOnce([]);
 
-      // Mock for loadEpic4Supplement
-      vi.mocked(prisma.roundResult.findUnique).mockResolvedValue({
-        ...mockResult,
-      } as never);
-      vi.mocked(prisma.deckPlace.findMany).mockResolvedValueOnce([
-        {
-          id: 'dp-1',
-          deckId: 'deck-uuid-1',
-          rank: 1,
-          totalScore: 100,
-          placeId: 'place-winner',
-          name: 'Winner Place',
-          photoUrl: 'http://img.test/w.jpg',
-          address: '123 Win St',
-          latitude: 10.7,
-          longitude: 106.6,
-          cuisineTags: ['VIETNAMESE'],
-          priceLevel: 'BUDGET',
-          rating: 4.9,
-          menuPreview: 'Special pho',
-          menuUrl: null,
-          dietarySupportTags: [],
-          allergenAccommodationTags: [],
-          distanceKm: 1.0,
-          metadataSource: 'TEAM_SEED',
-        } as never,
-      ]);
-      vi.mocked(prisma.rematchRequest.findFirst).mockResolvedValueOnce(null);
+        // Mock for loadEpic4Supplement
+        vi.mocked(prisma.roundResult.findUnique).mockResolvedValue({
+          ...mockResult,
+        } as never);
+        vi.mocked(prisma.deckPlace.findMany).mockResolvedValueOnce([
+          {
+            id: 'dp-1',
+            deckId: 'deck-uuid-1',
+            rank: 1,
+            totalScore: 100,
+            placeId: 'place-winner',
+            name: 'Winner Place',
+            photoUrl: 'http://img.test/w.jpg',
+            address: '123 Win St',
+            latitude: 10.7,
+            longitude: 106.6,
+            cuisineTags: ['VIETNAMESE'],
+            priceLevel: 'BUDGET',
+            rating: 4.9,
+            menuPreview: 'Special pho',
+            menuUrl: null,
+            dietarySupportTags: [],
+            allergenAccommodationTags: [],
+            distanceKm: 1.0,
+            metadataSource: 'TEAM_SEED',
+          } as never,
+        ]);
+        vi.mocked(prisma.rematchRequest.findFirst).mockResolvedValueOnce(null);
 
-      const res = await request(app)
-        .get(`/api/v1/rooms/${roomCode}/context/state`)
-        .set('Authorization', `Bearer ${validToken}`);
+        const res = await request(app)
+          .get(`/api/v1/rooms/${roomCode}/context/state`)
+          .set('Authorization', `Bearer ${validToken}`);
 
-      expect(res.status).toBe(200);
-      expect(res.body.epic4).toBeDefined();
-      expect(res.body.epic4.resultPresentation).toEqual({
-        winnerPlace: {
-          rank: 1,
-          placeId: 'place-winner',
-          name: 'Winner Place',
-          photoUrl: 'http://img.test/w.jpg',
-          address: '123 Win St',
-          latitude: 10.7,
-          longitude: 106.6,
-          cuisineTags: ['VIETNAMESE'],
-          priceLevel: 'BUDGET',
-          rating: 4.9,
-          menuPreview: 'Special pho',
-          menuUrl: null,
-          dietarySupportTags: [],
-          allergenAccommodationTags: [],
-          distanceKm: 1.0,
-          metadataSource: 'TEAM_SEED',
-        },
-        tiedPlaces: [],
-      });
-      // Scores must NEVER leak
-      expect(res.body.epic4.resultPresentation.winnerPlace.totalScore).toBeUndefined();
-    });
+        expect(res.status).toBe(200);
+        expect(res.body.me).toMatchObject({ role, inRound: false });
+        expect(res.body.deck).toBeNull();
+        expect(res.body.epic4.rematchExcludedPlaceCount).toBe(role === 'HOST' ? 1 : null);
+        expect(res.body.epic4.resultPresentation).toEqual({
+          winnerPlace: {
+            rank: 1,
+            placeId: 'place-winner',
+            name: 'Winner Place',
+            photoUrl: 'http://img.test/w.jpg',
+            address: '123 Win St',
+            latitude: 10.7,
+            longitude: 106.6,
+            cuisineTags: ['VIETNAMESE'],
+            priceLevel: 'BUDGET',
+            rating: 4.9,
+            menuPreview: 'Special pho',
+            menuUrl: null,
+            dietarySupportTags: [],
+            allergenAccommodationTags: [],
+            distanceKm: 1.0,
+            metadataSource: 'TEAM_SEED',
+          },
+          tiedPlaces: [],
+        });
+        // Scores must NEVER leak
+        expect(res.body.epic4.resultPresentation.winnerPlace.totalScore).toBeUndefined();
+      },
+    );
 
     it('returns Lobby state (round: null, epic4: null) when latest round is CANCELLED even if older round was RESOLVED', async () => {
       // Participant auth
