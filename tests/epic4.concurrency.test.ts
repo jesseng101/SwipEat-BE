@@ -220,3 +220,60 @@ describe('E4-T13 integration', () => {
     }
   });
 });
+
+describe('E4-T13 Host transfer during voting (AC-10.2)', () => {
+  async function transferHostTo(f: LockedDeckFixture, guest: number) {
+    await prisma.$transaction([
+      prisma.participant.update({ where: { id: f.host.id }, data: { role: 'GUEST' } }),
+      prisma.participant.update({ where: { id: f.guests[guest]!.id }, data: { role: 'HOST' } }),
+    ]);
+  }
+  const asOldHost = (f: LockedDeckFixture, tail: string) =>
+    request(app).post(path(f, tail)).set(bearer(f.host.token)).send({ confirm: true });
+  const asNewHost = (f: LockedDeckFixture, guest: number, tail: string) =>
+    request(app).post(path(f, tail)).set(bearer(f.guests[guest]!.token)).send({ confirm: true });
+
+  it('the former Host gets NOT_HOST on Force Finish and Abandon and nothing changes', async () => {
+    const f = await votingFixture(3);
+    await submit(f, 1, [0]);
+    await submit(f, 2, [0]);
+    await transferHostTo(f, 0);
+
+    const finish = await asOldHost(f, '/round/force-finish');
+    const abandon = await asOldHost(f, '/round/abandon');
+    expect(finish.status).toBe(403);
+    expect(finish.body.error.code).toBe('NOT_HOST');
+    expect(abandon.status).toBe(403);
+    expect(abandon.body.error.code).toBe('NOT_HOST');
+    expect((await roundOf(f)).phase).toBe('VOTING');
+    expect(await results(f)).toBe(0);
+  });
+
+  it('the new Host can Force Finish the same round, exactly once', async () => {
+    const f = await votingFixture(3);
+    await submit(f, 1, [0]);
+    await submit(f, 2, [0]);
+    await transferHostTo(f, 0);
+
+    const [oldHost, newHost] = await Promise.all([
+      asOldHost(f, '/round/force-finish'),
+      asNewHost(f, 0, '/round/force-finish'),
+    ]);
+    expect(oldHost.status).toBe(403);
+    expect(newHost.status).toBe(201);
+    expect(await results(f)).toBe(1);
+    expect((await roundOf(f)).phase).toBe('RESOLVED');
+  });
+
+  it('the new Host can Abandon a stuck round the former Host can no longer touch', async () => {
+    const f = await votingFixture(3);
+    await submit(f, 1, [0]);
+    await transferHostTo(f, 1);
+
+    expect((await asOldHost(f, '/round/abandon')).status).toBe(403);
+    const abandon = await asNewHost(f, 1, '/round/abandon');
+    expect(abandon.status).toBe(200);
+    expect((await roundOf(f)).phase).toBe('CANCELLED');
+    expect(await results(f)).toBe(0);
+  });
+});
