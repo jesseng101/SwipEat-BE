@@ -137,7 +137,7 @@ export async function createLockedDeckFixture(
       totalScore: 100 - rank,
       placeId,
       name: `Demo Place ${rank}`,
-      photoUrl: '/places/placeholder-vietnamese.jpg',
+      photoUrl: '/places/placeholder-vietnamese.svg',
       address: `${rank} Lý Thường Kiệt, Q10`,
       latitude: DEFAULT_REF_POINT.lat,
       longitude: DEFAULT_REF_POINT.lng,
