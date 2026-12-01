@@ -371,7 +371,7 @@ function buildPlace(
   return {
     placeId,
     name,
-    photoUrl: `/places/placeholder-${cuisine.toLowerCase().replace(/_/g, '-')}.jpg`,
+    photoUrl: `/places/placeholder-${cuisine.toLowerCase().replace(/_/g, '-')}.svg`,
     address: `Khu vực ${cluster.area}, TP.HCM (dữ liệu demo)`,
     ...offsetPoint(cluster, distanceKm, bearingDeg),
     cuisineTags,
