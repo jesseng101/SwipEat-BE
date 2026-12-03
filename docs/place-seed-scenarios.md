@@ -2,7 +2,7 @@
 
 The `places` table is filled by `npm run db:seed` (164 demo places, `metadata_source = TEAM_SEED`). The seed is **invented demo data**: names, addresses and every price, dietary and allergen tag are made up to exercise the rules. It must never be shown as real allergy advice. Before a real release replace it with curated places, real photos and verified tags (see `place-data-decision.md` §3, §5).
 
-Source of truth: `src/modules/place/place.seed-data.ts` (deterministic – same code, same places). Photos point to `/places/placeholder-<cuisine>.jpg`; the FE (or the team) must provide those images.
+Source of truth: `src/modules/place/place.seed-data.ts` (deterministic – same code, same places). Photos point to `/places/placeholder-<cuisine>.svg`; the FE (or the team) must provide those images.
 
 ## Clusters
 

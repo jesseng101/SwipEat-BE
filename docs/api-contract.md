@@ -2,7 +2,7 @@
 
 |              |                                                                                                                  |
 | ------------ | ---------------------------------------------------------------------------------------------------------------- |
-| **Version**  | v0.2.3 – 7 Oct 2026                                                                                              |
+| **Version**  | v0.2.4 – 16 Nov 2026                                                                                             |
 | **Owner**    | Nguyễn Anh Thy (Tech Lead)                                                                                       |
 | **Scope**    | EPIC 1 – Room creation, Guest onboarding, Lobby & real-time sync                                                 |
 | **Based on** | Epic 1 Requirement Specification (BR-01…BR-12, FR-01…FR-16), BA decisions of 29 Sep 2026, `prisma/schema.prisma` |
@@ -12,6 +12,8 @@ This document is the agreement between Frontend, Backend and QA. FE mocks agains
 **Rule:** a PR that changes a request/response shape, an error code or a socket event must update this file in the same PR and tell the FE.
 
 **EPIC 2** (context collection, criteria, Master Deck) is in [`api-contract-epic2.md`](api-contract-epic2.md); it builds on the conventions, errors and socket handshake defined here.
+
+**EPIC 4** (consensus result, tie roulette, Force Finish, Abandon Voting, Rematch) is in [`api-contract-epic4.md`](api-contract-epic4.md).
 
 ### Implementation status
 
@@ -318,7 +320,9 @@ Optional request body (only when a Host leaves while others are connected):
 { "newHostParticipantId": "3f1a2b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b" }
 ```
 
-Response `204 No Content`. Errors: `INVALID_SESSION`, `NOT_A_PARTICIPANT`, `VALIDATION_ERROR` (id is not a UUID), `NEW_HOST_REQUIRED`, `INVALID_NEW_HOST`.
+Response `204 No Content`. Errors: `INVALID_SESSION`, `NOT_A_PARTICIPANT`, `ROOM_CLOSED`, `ROOM_EXPIRED`, `VALIDATION_ERROR` (id is not a UUID), `NEW_HOST_REQUIRED`, `INVALID_NEW_HOST`.
+
+`ROOM_EXPIRED` (410) is returned when the room is past `expiresAt` (even if the expiry job has not run yet) or already `EXPIRED`; Leave does not succeed on such a room. FE: treat it like a completed leave (the room is gone for everyone): show the expired screen and clear the stored session. A `CLOSED` room has no participant rows left, so it answers `401 INVALID_SESSION` (same handling).
 
 | Who leaves                                                         | Server                                                                                                                                       | Broadcast                                             |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -464,3 +468,4 @@ REST calls and the handshake check `expiresAt` themselves, so correctness never 
 | 0.2.1   | 2026-10-07 | `lobby:sync` ack: on an unexpected failure it receives the §5 error shape (`INTERNAL_ERROR`) instead of a `LobbyStateDto` (§5, §7.3).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | 0.2.2   | 2026-10-07 | Nickname: enclosing marks and variation selectors are rejected (`charset`), so keycap/circled emoji such as `1️⃣` fail like other emoji (§3.1). Matches the FE rule.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | 0.2.3   | 2026-10-07 | Status marks: everything in §6–§7 is merged into `dev` (✅), including §7.1 connect/reconnect/multi-tab and `lobby:sync`. No shape changes.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| 0.2.4   | 2026-11-16 | §6.5 Leave: documents `ROOM_CLOSED` / `ROOM_EXPIRED` (410) in the error list and the FE handling. Behaviour unchanged.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |

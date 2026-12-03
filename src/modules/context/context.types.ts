@@ -4,7 +4,22 @@
 // Allowed values are listed in docs/place-data-decision.md §4; the runtime lists live in
 // src/config/constants.ts (T03).
 
-export type RoundPhase = 'COLLECTING' | 'GENERATING' | 'NO_MATCH' | 'DECK_READY' | 'CANCELLED';
+import type { Epic4StateDto } from '../result/result.types.js';
+export type { Epic4StateDto };
+
+// Mirrors the Prisma RoundPhase enum (Epic 2 to 4). FINALIZING and TIE_ROULETTE are internal
+// to the finalization transaction; RESOLVED, NO_POSITIVE and CANCELLED are terminal.
+export type RoundPhase =
+  | 'COLLECTING'
+  | 'GENERATING'
+  | 'NO_MATCH'
+  | 'DECK_READY'
+  | 'VOTING'
+  | 'FINALIZING'
+  | 'TIE_ROULETTE'
+  | 'RESOLVED'
+  | 'NO_POSITIVE'
+  | 'CANCELLED';
 
 export type RadiusKm = 1 | 3 | 5 | 10 | 15;
 export type Budget = 'NO_PREFERENCE' | 'BUDGET' | 'MODERATE' | 'PREMIUM';
@@ -96,9 +111,12 @@ export type BlockingReason =
   'TOO_FEW_PARTICIPANTS' | 'NOT_ENOUGH_SUBMISSIONS' | 'NO_MATCH_UNCHANGED';
 
 export interface RoundDto {
+  roundId: string;
   roundNo: number;
   phase: RoundPhase;
   startedAt: string;
+  previousRoundId?: string | null;
+  roomStateVersion: number;
 }
 
 export interface ContextStatusDto {
@@ -183,6 +201,8 @@ export interface ContextStateDto {
   myCriteria: MyCriteriaDto | null;
   /** Only when inRound and phase = DECK_READY */
   deck: MasterDeckDto | null;
+  /** Additive Epic 4 state object (resultPresentation, votingProgress, hostActions, rematchRequest) */
+  epic4?: Epic4StateDto | null;
 }
 
 // ─── Socket.IO (§8) ──────────────────────────────────────────────────────────
@@ -222,6 +242,6 @@ export interface ContextServerToClientEvents {
   'deck:no-match': (payload: { status: ContextStatusDto }) => void;
   'deck:failed': (payload: {
     roundNo: number;
-    error: { code: 'GENERATION_FAILED'; message: string };
+    error: { code: 'GENERATION_FAILED' | 'CATALOG_UNAVAILABLE'; message: string };
   }) => void;
 }

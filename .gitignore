@@ -9,3 +9,6 @@ coverage/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Place-data tooling output (raw crawls, menus, browser profile)
+scripts/places/out/

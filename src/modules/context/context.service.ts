@@ -11,12 +11,17 @@ import {
   notAParticipant,
   notEnoughParticipants,
   notHost,
+  invalidPhase,
   notInCurrentRound,
+  rematchRequired,
   roomNotFound,
+  criteriaAlreadySubmitted,
+  noPreviousCriteria,
 } from '../../common/errors.js';
 import { MIN_ROUND_PARTICIPANTS, ROOM_CODE_PATTERN } from '../../config/constants.js';
 import { hashToken } from '../../lib/crypto.js';
 import { prisma } from '../../lib/prisma.js';
+import { loadEpic4Supplement } from '../result/result.supplement.js';
 import { contextEvents } from './context.events.js';
 import { toMasterDeckDto, toMyCriteriaDto } from './context.mapper.js';
 import {
@@ -86,14 +91,17 @@ export async function authenticateParticipant(
   };
 }
 
-export async function findActiveRound(roomId: string): Promise<Round | null> {
+export async function findLatestRound(roomId: string): Promise<Round | null> {
   return prisma.round.findFirst({
-    where: {
-      roomId,
-      phase: { not: 'CANCELLED' },
-    },
+    where: { roomId },
     orderBy: { roundNo: 'desc' },
   });
+}
+
+export async function findActiveRound(roomId: string): Promise<Round | null> {
+  const latest = await findLatestRound(roomId);
+  if (!latest || latest.phase === 'CANCELLED') return null;
+  return latest;
 }
 
 function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
@@ -118,7 +126,7 @@ export async function loadContextState(
   caller: Participant,
   round: Round | null,
 ): Promise<ContextStateDto> {
-  if (!round) {
+  if (!round || round.phase === 'CANCELLED') {
     return buildContextState({
       round: null,
       me: {
@@ -137,7 +145,7 @@ export async function loadContextState(
     });
   }
 
-  const [allParticipants, roundParticipants, criteriaRecords, deck] = await Promise.all([
+  const [allParticipants, roundParticipants, criteriaRecords, deck, epic4] = await Promise.all([
     prisma.participant.findMany({
       where: { roomId: room.id },
       orderBy: { joinedAt: 'asc' },
@@ -148,12 +156,15 @@ export async function loadContextState(
     prisma.criteriaRecord.findMany({
       where: { roundId: round.id },
     }),
-    round.phase === 'DECK_READY'
+    ['DECK_READY', 'VOTING', 'FINALIZING', 'TIE_ROULETTE', 'RESOLVED', 'NO_POSITIVE'].includes(
+      round.phase,
+    )
       ? prisma.masterDeck.findUnique({
           where: { roundId: round.id },
           include: { places: true },
         })
       : Promise.resolve(null),
+    loadEpic4Supplement(prisma, room, caller, round),
   ]);
 
   const rpMap = new Map(roundParticipants.map((rp) => [rp.participantId, rp]));
@@ -217,9 +228,12 @@ export async function loadContextState(
     (Boolean(round.lastNoMatchFingerprint) && round.lastNoMatchFingerprint === currentFingerprint);
 
   const stateRound: StateRound = {
+    roundId: round.id,
     roundNo: round.roundNo,
     phase: round.phase,
     startedAt: round.startedAt.toISOString(),
+    previousRoundId: round.previousRoundId,
+    roomStateVersion: room.stateVersion,
     noMatchUnchanged,
     inclusionLocked,
     departedSubmitted: departed.length,
@@ -244,6 +258,7 @@ export async function loadContextState(
     participants: stateParticipants,
     myCriteria: callerCriteria,
     deck: deckDto,
+    epic4,
   });
 }
 
@@ -309,9 +324,12 @@ export async function loadContextStatus(room: Room, round: Round): Promise<Conte
     (Boolean(round.lastNoMatchFingerprint) && round.lastNoMatchFingerprint === currentFingerprint);
 
   const stateRound: StateRound = {
+    roundId: round.id,
     roundNo: round.roundNo,
     phase: round.phase,
     startedAt: round.startedAt.toISOString(),
+    previousRoundId: round.previousRoundId,
+    roomStateVersion: room.stateVersion,
     noMatchUnchanged,
     inclusionLocked,
     departedSubmitted: departed.length,
@@ -338,16 +356,31 @@ export async function startContextCollection(
       throw notHost();
     }
 
-    const activeRound = await tx.round.findFirst({
-      where: { roomId: room.id, phase: { not: 'CANCELLED' } },
+    const latestRound = await tx.round.findFirst({
+      where: { roomId: room.id },
       orderBy: { roundNo: 'desc' },
     });
 
-    if (activeRound) {
-      if (activeRound.phase === 'DECK_READY') {
+    if (latestRound) {
+      if (latestRound.phase === 'RESOLVED' || latestRound.phase === 'NO_POSITIVE') {
+        throw rematchRequired();
+      }
+      if (
+        latestRound.phase === 'DECK_READY' ||
+        latestRound.phase === 'VOTING' ||
+        latestRound.phase === 'FINALIZING' ||
+        latestRound.phase === 'TIE_ROULETTE'
+      ) {
         throw deckAlreadyFinalized();
       }
-      return { created: false, round: activeRound };
+      if (
+        latestRound.phase === 'COLLECTING' ||
+        latestRound.phase === 'GENERATING' ||
+        latestRound.phase === 'NO_MATCH'
+      ) {
+        return { created: false, round: latestRound };
+      }
+      // If latestRound.phase === 'CANCELLED': Start after CANCELLED is allowed with empty exclusions.
     }
 
     const participants = await tx.participant.findMany({
@@ -358,17 +391,14 @@ export async function startContextCollection(
       throw notEnoughParticipants();
     }
 
-    const maxRound = await tx.round.aggregate({
-      where: { roomId: room.id },
-      _max: { roundNo: true },
-    });
-    const roundNo = (maxRound._max.roundNo ?? 0) + 1;
+    const roundNo = (latestRound ? latestRound.roundNo : 0) + 1;
 
     const newRound = await tx.round.create({
       data: {
         roomId: room.id,
         roundNo,
         phase: 'COLLECTING',
+        excludedPlaceIds: [],
       },
     });
 
@@ -395,7 +425,7 @@ export async function startContextCollection(
 // ─── T06: Cancel Context Collection ─────────────────────────────────────────
 
 export async function cancelContextCollection(room: Room, caller: Participant): Promise<void> {
-  const roundNo = await prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${room.id}::uuid FOR UPDATE`;
 
     const dbRoom = await tx.room.findUnique({ where: { id: room.id } });
@@ -403,11 +433,16 @@ export async function cancelContextCollection(room: Room, caller: Participant): 
     assertRoomAvailable(dbRoom, new Date());
 
     // Step 4: CONTEXT_NOT_STARTED
-    const activeRound = await tx.round.findFirst({
-      where: { roomId: room.id, phase: { not: 'CANCELLED' } },
+    const latestRound = await tx.round.findFirst({
+      where: { roomId: room.id },
       orderBy: { roundNo: 'desc' },
     });
-    if (!activeRound) {
+    if (
+      !latestRound ||
+      latestRound.phase === 'CANCELLED' ||
+      latestRound.phase === 'RESOLVED' ||
+      latestRound.phase === 'NO_POSITIVE'
+    ) {
       throw contextNotStarted();
     }
 
@@ -417,24 +452,36 @@ export async function cancelContextCollection(room: Room, caller: Participant): 
       throw notHost();
     }
 
-    // Step 6: Phase check
-    if (activeRound.phase === 'GENERATING' || activeRound.phase === 'DECK_READY') {
+    // Step 6: Phase check - limited to COLLECTING and NO_MATCH (Epic 4 T09)
+    if (latestRound.phase === 'GENERATING' || latestRound.phase === 'DECK_READY') {
       throw criteriaLocked();
+    }
+    if (latestRound.phase !== 'COLLECTING' && latestRound.phase !== 'NO_MATCH') {
+      // VOTING / FINALIZING / TIE_ROULETTE: cancelling goes through Abandon Voting only.
+      throw invalidPhase({
+        roundId: latestRound.id,
+        phase: latestRound.phase,
+        roomStateVersion: dbRoom.stateVersion,
+      });
     }
 
     await tx.round.update({
-      where: { id: activeRound.id },
+      where: { id: latestRound.id },
       data: { phase: 'CANCELLED' },
     });
 
     await tx.criteriaRecord.deleteMany({
-      where: { roundId: activeRound.id },
+      where: { roundId: latestRound.id },
     });
 
-    return activeRound.roundNo;
+    return {
+      roundNo: latestRound.roundNo,
+      roundId: latestRound.id,
+      roomStateVersion: dbRoom.stateVersion,
+    };
   });
 
-  contextEvents.cancelled(room.id, roundNo);
+  contextEvents.cancelled(room.id, result.roundNo, result.roundId, result.roomStateVersion);
 }
 
 // ─── T05: Criteria API ──────────────────────────────────────────────────────
@@ -442,7 +489,7 @@ export async function cancelContextCollection(room: Room, caller: Participant): 
 export async function getMyCriteria(
   room: Room,
   caller: Participant,
-): Promise<{ criteria: MyCriteriaDto | null }> {
+): Promise<{ criteria: MyCriteriaDto | null; canCopyPreviousCriteria: boolean }> {
   const activeRound = await findActiveRound(room.id);
   if (!activeRound) {
     throw contextNotStarted();
@@ -469,9 +516,101 @@ export async function getMyCriteria(
     },
   });
 
+  // A SUBMITTED record of this round is never replaced by a copy (E4-T26 review).
+  const source =
+    record?.status === 'SUBMITTED' ? null : await findCopySource(prisma, activeRound, caller.id);
   return {
     criteria: record ? toMyCriteriaDto(record) : null,
+    canCopyPreviousCriteria: source !== null,
   };
+}
+
+// ─── E4-T26: copy my own previous SUBMITTED criteria into a private DRAFT (BR-25) ───
+
+/** The caller's SUBMITTED record of the previous round, only while a rematch round collects. */
+async function findCopySource(
+  db: Pick<typeof prisma, 'criteriaRecord'>,
+  round: Round,
+  participantId: string,
+): Promise<CriteriaRecord | null> {
+  if (round.phase !== 'COLLECTING' || !round.previousRoundId) return null;
+  return db.criteriaRecord.findFirst({
+    where: { roundId: round.previousRoundId, participantId, status: 'SUBMITTED' },
+  });
+}
+
+export async function copyPreviousCriteria(
+  room: Room,
+  caller: Participant,
+): Promise<{ criteria: MyCriteriaDto }> {
+  const { record, statusChanged } = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT room_id FROM rooms WHERE room_id = ${room.id}::uuid FOR UPDATE`;
+    const dbRoom = await tx.room.findUnique({ where: { id: room.id } });
+    if (!dbRoom) throw roomNotFound();
+    assertRoomAvailable(dbRoom, new Date());
+
+    const latest = await tx.round.findFirst({
+      where: { roomId: room.id },
+      orderBy: { roundNo: 'desc' },
+    });
+    if (!latest || latest.phase === 'CANCELLED') throw contextNotStarted();
+
+    const rp = await tx.roundParticipant.findUnique({
+      where: { roundId_participantId: { roundId: latest.id, participantId: caller.id } },
+    });
+    if (!rp || rp.excluded) throw notInCurrentRound();
+
+    if (latest.phase !== 'COLLECTING' || !latest.previousRoundId) {
+      throw invalidPhase({
+        roundId: latest.id,
+        phase: latest.phase,
+        roomStateVersion: dbRoom.stateVersion,
+      });
+    }
+
+    const source = await findCopySource(tx, latest, caller.id);
+    if (!source) throw noPreviousCriteria();
+
+    const existing = await tx.criteriaRecord.findUnique({
+      where: { roundId_participantId: { roundId: latest.id, participantId: caller.id } },
+    });
+    // Checked under the room lock: a Submit that committed first must stay submitted.
+    if (existing?.status === 'SUBMITTED') throw criteriaAlreadySubmitted();
+    // Only the five criteria fields are copied. Status, version and submittedAt are the new
+    // record's own: it is a normal DRAFT and must be submitted again (AC-09.3).
+    const values = {
+      radiusKm: source.radiusKm,
+      budget: source.budget,
+      cuisines: source.cuisines,
+      dietary: source.dietary,
+      allergies: source.allergies,
+      status: 'DRAFT' as const,
+      submittedAt: null,
+    };
+    const saved = existing
+      ? await tx.criteriaRecord.update({
+          where: { roundId_participantId: { roundId: latest.id, participantId: caller.id } },
+          data: { ...values, version: { increment: 1 } },
+        })
+      : await tx.criteriaRecord.create({
+          data: { roundId: latest.id, participantId: caller.id, ...values, version: 1 },
+        });
+    return { record: saved, statusChanged: !existing || existing.status !== 'DRAFT' };
+  });
+
+  const criteriaDto = toMyCriteriaDto(record);
+  contextEvents.criteriaUpdated(caller.id, criteriaDto);
+  if (statusChanged) {
+    const round = await findActiveRound(room.id);
+    if (round) {
+      contextEvents.statusChanged(room.id, await loadContextStatus(room, round), {
+        type: 'CRITERIA_SAVED',
+        participantId: caller.id,
+        nickname: caller.nickname,
+      });
+    }
+  }
+  return { criteria: criteriaDto };
 }
 
 export async function saveDraftCriteria(

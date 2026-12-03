@@ -8,7 +8,8 @@ import { buildContextOptions } from './context.options.js';
 import {
   authenticateParticipant,
   cancelContextCollection,
-  findActiveRound,
+  copyPreviousCriteria,
+  findLatestRound,
   getContextStatus,
   loadContextState,
   getMyCriteria,
@@ -78,6 +79,19 @@ contextRouter.put('/rooms/:roomCode/context/criteria/me', async (req, res) => {
   res.status(200).json(result);
 });
 
+// ─── Epic 4 §5.7 Copy previous criteria (own opt-in) ────────────────────────
+
+contextRouter.post('/rooms/:roomCode/context/criteria/me/copy-previous', async (req, res) => {
+  const roomCode = parseRoomCode(req.params.roomCode);
+  const token = extractBearerToken(req.headers.authorization);
+  if (!token) throw invalidSession();
+
+  const { room, participant } = await authenticateParticipant(roomCode, token);
+  const result = await copyPreviousCriteria(room, participant);
+
+  res.status(200).json(result);
+});
+
 // ─── §6.6 Submit criteria ───────────────────────────────────────────────────
 
 contextRouter.post('/rooms/:roomCode/context/criteria/me/submit', async (req, res) => {
@@ -113,8 +127,8 @@ contextRouter.get('/rooms/:roomCode/context/state', async (req, res) => {
   if (!token) throw invalidSession();
 
   const { room, participant } = await authenticateParticipant(roomCode, token);
-  const activeRound = await findActiveRound(room.id);
-  const state = await loadContextState(room, participant, activeRound);
+  const latestRound = await findLatestRound(room.id);
+  const state = await loadContextState(room, participant, latestRound);
 
   res.status(200).json(state);
 });
