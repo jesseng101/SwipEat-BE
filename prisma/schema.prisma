@@ -56,6 +56,9 @@ model Room {
   expiresAt       DateTime      @map("expires_at") @db.Timestamptz(3)
   /// Set when status becomes CLOSED
   closedAt        DateTime?     @map("closed_at") @db.Timestamptz(3)
+  /// Monotonic roomStateVersion carried by every Epic 4 event and result payload (BR-29).
+  /// Bumped in the transaction that changes the round state.
+  stateVersion    Int           @default(0) @map("state_version")
   participants    Participant[]
   rounds          Round[]
 
@@ -82,6 +85,9 @@ model Participant {
   disconnectedAt     DateTime?          @map("disconnected_at") @db.Timestamptz(3)
   roundParticipants  RoundParticipant[]
   criteriaRecords    CriteriaRecord[]
+  ballots            Ballot[]
+  rematchRequested   RematchRequest[]   @relation("RematchRequestedBy")
+  rematchDecided     RematchRequest[]   @relation("RematchDecidedBy")
 
   /// Enforces nickname uniqueness at the DB layer, also under concurrent joins (NFR-04)
   @@unique([roomId, normalizedNickname])
@@ -91,14 +97,47 @@ model Participant {
 
 // ─── EPIC 2: Contextual Filtering & Hard Constraints ────────────────────────
 
+/// One phase enum for Epic 2-4 (Epic 4 spec v1.1 BR-31, D-19). DECK_READY is only the handoff to
+/// VOTING. FINALIZING and TIE_ROULETTE are set inside the finalization transaction, so clients
+/// normally never read them. RESOLVED, NO_POSITIVE and CANCELLED are terminal.
 enum RoundPhase {
   COLLECTING
   GENERATING
   NO_MATCH
   DECK_READY
+  VOTING
+  FINALIZING
+  TIE_ROULETTE
+  RESOLVED
+  NO_POSITIVE
   CANCELLED
 
   @@map("round_phase")
+}
+
+/// What closed the round (Epic 4 BR-02, BR-12).
+enum ResolutionTrigger {
+  ALL_SUBMITTED
+  HOST_FORCE_FINISH
+
+  @@map("resolution_trigger")
+}
+
+/// How the winner was chosen (Epic 4 BR-06 to BR-09, BR-11).
+enum ResolutionMethod {
+  DIRECT_SCORE
+  ROULETTE
+  NONE
+
+  @@map("resolution_method")
+}
+
+enum RematchStatus {
+  PENDING
+  DECLINED
+  ACCEPTED
+
+  @@map("rematch_status")
 }
 
 enum CriteriaStatus {
@@ -120,9 +159,16 @@ model Round {
   /// Set by the first generate that passes its checks: the Included set is locked from then on
   /// and later generates never exclude anyone else (Spec v1.1 BR-08, contract 3.4).
   includedLockedAt       DateTime?          @map("included_locked_at") @db.Timestamptz(3)
+  /// The finished round this one was started from by a rematch (Epic 4 BR-21, BR-35).
+  previousRoundId        String?            @map("previous_round_id") @db.Uuid
+  previousRound          Round?             @relation("RoundRematchChain", fields: [previousRoundId], references: [id], onDelete: SetNull)
+  nextRounds             Round[]            @relation("RoundRematchChain")
   participants           RoundParticipant[]
   criteriaRecords        CriteriaRecord[]
   masterDeck             MasterDeck?
+  ballots                Ballot[]
+  result                 RoundResult?
+  rematchRequests        RematchRequest[]
 
   @@unique([roomId, roundNo])
   @@index([roomId, phase])
@@ -172,41 +218,48 @@ model CriteriaRecord {
 
 /// Locked snapshot of up to 20 places for the round (BR-18, BR-20, BA §13).
 model MasterDeck {
-  id                String      @id @default(uuid()) @map("deck_id") @db.Uuid
-  roundId           String      @unique @map("round_id") @db.Uuid
-  round             Round       @relation(fields: [roundId], references: [id], onDelete: Cascade)
-  effectiveRadiusKm Int         @map("effective_radius_km")
+  id                String        @id @default(uuid()) @map("deck_id") @db.Uuid
+  roundId           String        @unique @map("round_id") @db.Uuid
+  round             Round         @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  effectiveRadiusKm Int           @map("effective_radius_km")
   size              Int
-  generatedAt       DateTime    @default(now()) @map("generated_at") @db.Timestamptz(3)
+  version           Int           @default(1)
+  generatedAt       DateTime      @default(now()) @map("generated_at") @db.Timestamptz(3)
   places            DeckPlace[]
+  ballots           Ballot[]
+  results           RoundResult[]
 
   @@map("master_decks")
 }
 
 model DeckPlace {
-  id                        String      @id @default(uuid()) @map("deck_place_id") @db.Uuid
-  deckId                    String      @map("deck_id") @db.Uuid
-  deck                      MasterDeck  @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  id                        String         @id @default(uuid()) @map("deck_place_id") @db.Uuid
+  deckId                    String         @map("deck_id") @db.Uuid
+  deck                      MasterDeck     @relation(fields: [deckId], references: [id], onDelete: Cascade)
   rank                      Int
   /// Total preference score used for the ranking (Spec v1.1 §8.3). Stored only: never returned.
-  totalScore                Int         @default(0) @map("total_score")
-  placeId                   String      @map("place_id") @db.VarChar(64)
-  name                      String      @db.VarChar(120)
-  photoUrl                  String      @map("photo_url") @db.VarChar(500)
-  address                   String      @db.VarChar(255)
+  totalScore                Int            @default(0) @map("total_score")
+  placeId                   String         @map("place_id") @db.VarChar(64)
+  name                      String         @db.VarChar(120)
+  photoUrl                  String         @map("photo_url") @db.VarChar(500)
+  address                   String         @db.VarChar(255)
   latitude                  Float
   longitude                 Float
-  cuisineTags               String[]    @map("cuisine_tags")
-  priceLevel                PriceLevel? @map("price_level")
+  cuisineTags               String[]       @map("cuisine_tags")
+  priceLevel                PriceLevel?    @map("price_level")
   rating                    Float?
-  menuPreview               String      @map("menu_preview") @db.VarChar(255)
-  menuUrl                   String?     @map("menu_url") @db.VarChar(500)
-  dietarySupportTags        String[]    @map("dietary_support_tags")
-  allergenAccommodationTags String[]    @map("allergen_accommodation_tags")
-  distanceKm                Float       @map("distance_km")
-  metadataSource            String      @map("metadata_source") @db.VarChar(32)
+  menuPreview               String         @map("menu_preview") @db.VarChar(255)
+  menuUrl                   String?        @map("menu_url") @db.VarChar(500)
+  dietarySupportTags        String[]       @map("dietary_support_tags")
+  allergenAccommodationTags String[]       @map("allergen_accommodation_tags")
+  distanceKm                Float          @map("distance_km")
+  metadataSource            String         @map("metadata_source") @db.VarChar(32)
+  ballotChoices             BallotChoice[]
+  superLikeBallots          Ballot[]       @relation("BallotSuperLikeDeckPlace")
+  winningResults            RoundResult[]  @relation("ResultWinnerDeckPlace")
 
   @@unique([deckId, rank])
+  @@unique([deckId, placeId])
   @@map("deck_places")
 }
 
@@ -253,4 +306,103 @@ model Place {
   /// Bounding-box pre-filter used by the PlaceProvider before the exact Haversine check
   @@index([latitude, longitude])
   @@map("places")
+}
+
+// ─── EPIC 3: Review & Swipe (Voting & Ballot Persistence) ───────────────────
+
+enum BallotDecision {
+  LIKE
+  PASS
+
+  @@map("ballot_decision")
+}
+
+/// Exactly one immutable accepted ballot per participant per round (BR-14, BR-15, BR-16, NFR-03).
+/// No table/column for drafts, swipe events or interim Super Like (FR-14 - server never stores them).
+model Ballot {
+  id                 String         @id @default(uuid()) @map("ballot_id") @db.Uuid
+  roundId            String         @map("round_id") @db.Uuid
+  round              Round          @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  /// NULL once the participant left the room: after the ballot is accepted, it stays immutable
+  /// in the tally snapshot (similar to CriteriaRecord BR-37).
+  participantId      String?        @map("participant_id") @db.Uuid
+  participant        Participant?   @relation(fields: [participantId], references: [id], onDelete: SetNull)
+  deckId             String         @map("deck_id") @db.Uuid
+  deck               MasterDeck     @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  deckVersion        Int            @default(1) @map("deck_version")
+  superLikePlaceId   String?        @map("super_like_place_id") @db.VarChar(64)
+  superLikeDeckPlace DeckPlace?     @relation("BallotSuperLikeDeckPlace", fields: [deckId, superLikePlaceId], references: [deckId, placeId], onDelete: Restrict)
+  normalizedHash     String         @map("normalized_hash") @db.VarChar(64)
+  submissionIdentity String?        @map("submission_identity") @db.VarChar(255)
+  acceptedAt         DateTime       @default(now()) @map("accepted_at") @db.Timestamptz(3)
+  choices            BallotChoice[]
+
+  @@unique([roundId, participantId])
+  @@index([deckId])
+  @@map("ballots")
+}
+
+model BallotChoice {
+  id        String         @id @default(uuid()) @map("ballot_choice_id") @db.Uuid
+  ballotId  String         @map("ballot_id") @db.Uuid
+  ballot    Ballot         @relation(fields: [ballotId], references: [id], onDelete: Cascade)
+  deckId    String         @map("deck_id") @db.Uuid
+  placeId   String         @map("place_id") @db.VarChar(64)
+  decision  BallotDecision
+  deckPlace DeckPlace      @relation(fields: [deckId, placeId], references: [deckId, placeId], onDelete: Restrict)
+
+  @@unique([ballotId, placeId])
+  @@index([deckId, placeId])
+  @@map("ballot_choices")
+}
+
+/// The single stored outcome of a round (Epic 4 BR-02, BR-20): exactly one per round.
+/// Written by the finalization transaction together with the RESOLVED / NO_POSITIVE phase.
+model RoundResult {
+  /// resultId in the peer payload
+  id                 String            @id @default(uuid()) @map("result_id") @db.Uuid
+  roundId            String            @unique @map("round_id") @db.Uuid
+  round              Round             @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  deckId             String            @map("deck_id") @db.Uuid
+  deck               MasterDeck        @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  trigger            ResolutionTrigger
+  method             ResolutionMethod
+  /// The moment the accepted ballots were frozen (BR-01).
+  cutoffAt           DateTime          @map("cutoff_at") @db.Timestamptz(3)
+  includedVoterCount Int               @map("included_voter_count")
+  acceptedVoterCount Int               @map("accepted_voter_count")
+  /// Ballot ids, not participant ids: Ballot.participantId becomes NULL when a voter leaves (BR-37).
+  countedBallotIds   String[]          @map("counted_ballot_ids") @db.Uuid
+  /// Per-place totals. Internal: never returned to peers (BR-33).
+  scores             Json
+  /// Tied top places in deck order; only for ROULETTE (BR-38).
+  tiedTopPlaceIds    String[]          @default([]) @map("tied_top_place_ids") @db.VarChar(64)
+  /// Index into tiedTopPlaceIds. Internal: never returned to peers (BR-33).
+  drawIndex          Int?              @map("draw_index")
+  winnerPlaceId      String?           @map("winner_place_id") @db.VarChar(64)
+  winnerDeckPlace    DeckPlace?        @relation("ResultWinnerDeckPlace", fields: [deckId, winnerPlaceId], references: [deckId, placeId], onDelete: Restrict)
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([deckId])
+  @@map("round_results")
+}
+
+/// A participant's optional request to run another round from a finished one (Epic 4 BR-21, BR-35).
+/// At most one PENDING request per round: a partial unique index in the migration enforces it
+/// (Prisma cannot model partial indexes).
+model RematchRequest {
+  id                       String        @id @default(uuid()) @map("rematch_request_id") @db.Uuid
+  /// The finished round the rematch would follow
+  roundId                  String        @map("round_id") @db.Uuid
+  round                    Round         @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  requestedByParticipantId String?       @map("requested_by_participant_id") @db.Uuid
+  requestedBy              Participant?  @relation("RematchRequestedBy", fields: [requestedByParticipantId], references: [id], onDelete: SetNull)
+  status                   RematchStatus @default(PENDING)
+  createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  decidedAt                DateTime?     @map("decided_at") @db.Timestamptz(3)
+  decidedByParticipantId   String?       @map("decided_by_participant_id") @db.Uuid
+  decidedBy                Participant?  @relation("RematchDecidedBy", fields: [decidedByParticipantId], references: [id], onDelete: SetNull)
+
+  @@index([roundId, status])
+  @@map("rematch_requests")
 }

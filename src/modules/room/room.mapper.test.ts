@@ -20,6 +20,7 @@ const room: Room = {
   createdAt: new Date('2026-09-29T08:00:00.000Z'),
   expiresAt: new Date('2026-09-30T08:00:00.000Z'),
   closedAt: null,
+  stateVersion: 0,
 };
 
 const participant: Participant = {

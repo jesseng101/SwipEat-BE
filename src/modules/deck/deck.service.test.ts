@@ -41,6 +41,7 @@ class MemoryStore implements DeckStore {
   room: RoomState;
   candidates = SEED_PLACES;
   failCandidates = false;
+  catalogEmpty = false;
   /** Current room roles (never a snapshot of the round); default: 'h' is Host */
   hostId = 'h';
   lastArea: unknown = null;
@@ -72,6 +73,9 @@ class MemoryStore implements DeckStore {
     await Promise.resolve();
     if (this.failCandidates) throw new Error('db down');
     return this.candidates;
+  }
+  async catalogIsEmpty() {
+    return this.catalogEmpty;
   }
   private tx(): DeckTx {
     return {
@@ -105,13 +109,17 @@ class MemoryStore implements DeckStore {
 
 function notifier() {
   const events: string[] = [];
+  const failureCodes: Array<string | undefined> = [];
   const n: DeckNotifier = {
     generating: () => events.push('generating'),
     ready: (_d, ids) => events.push(`ready:${ids.length}`),
     noMatch: () => events.push('no-match'),
-    failed: () => events.push('failed'),
+    failed: (_round, failureCode) => {
+      events.push('failed');
+      failureCodes.push(failureCode);
+    },
   };
-  return { n, events };
+  return { n, events, failureCodes };
 }
 
 const four = () => [person('h'), person('a'), person('b'), person('c')];
@@ -129,8 +137,17 @@ describe('generateDeck (T08)', () => {
     expect(res.created).toBe(true);
     expect(res.deck!.size).toBeGreaterThan(0);
     expect(res.deck!.size).toBeLessThanOrEqual(20);
-    expect(store.round.phase).toBe('DECK_READY');
+    expect(store.round.phase).toBe('VOTING');
     expect(events).toEqual(['generating', 'ready:4']);
+  });
+
+  it('E4-T23: deck generated -> phase VOTING atomically, exactly one phase reported', async () => {
+    const store = new MemoryStore(four());
+    const { n, events } = notifier();
+    const res = await generateDeck({ store, notifier: n, now: () => NOW }, 'ABC123', 'h');
+    expect(res.created).toBe(true);
+    expect(store.round.phase).toBe('VOTING');
+    expect(events).toContain('ready:4');
   });
 
   it('passes the smallest submitted radius as the search area', async () => {
@@ -287,6 +304,32 @@ describe('generateDeck (T08)', () => {
     store.round.participants[1]!.criteriaVersion = 2;
     store.candidates = SEED_PLACES;
     expect(await code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h'))).toBe('OK');
+  });
+
+  it('an empty place catalog is CATALOG_UNAVAILABLE, not No Match, and the same input can retry', async () => {
+    const store = new MemoryStore(four());
+    store.candidates = [];
+    store.catalogEmpty = true;
+    const { n, events, failureCodes } = notifier();
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('CATALOG_UNAVAILABLE');
+    expect(store.round.phase).toBe('COLLECTING');
+    expect(store.round.deck).toBeNull();
+    expect(store.round.lastNoMatchFingerprint).toBeNull();
+    expect(events).toEqual(['generating', 'failed']);
+    expect(failureCodes).toEqual(['CATALOG_UNAVAILABLE']);
+
+    // The data is loaded later: the very same criteria generate a deck (no CRITERIA_UNCHANGED).
+    store.candidates = SEED_PLACES;
+    store.catalogEmpty = false;
+    expect(await code(generateDeck({ store, notifier: n, now: () => NOW }, 'X', 'h'))).toBe('OK');
+  });
+
+  it('no candidates inside the area with a filled catalog is still No Match', async () => {
+    const store = new MemoryStore(four());
+    store.candidates = [];
+    store.catalogEmpty = false;
+    const { n } = notifier();
+    expect(await code(generateDeck({ store, notifier: n }, 'X', 'h'))).toBe('NO_MATCHING_PLACES');
   });
 
   it('an edit that is reverted before resubmitting is still an unchanged retry (BD-24)', async () => {

@@ -50,5 +50,5 @@ jobs:
       - name: Migrate test database
         run: npm run db:deploy
 
-      - name: Test
-        run: npm test
+      - name: Test (with voting-module coverage gate, E3-T16)
+        run: npm run test:coverage
