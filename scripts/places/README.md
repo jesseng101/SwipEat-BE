@@ -79,3 +79,20 @@ npx tsx scripts/places/build-catalog.ts
 | `presets.json`        | The five preset reference points of the FE                                    |
 | `keywords.vi.json`    | Seed keywords; the queue then grows with streets from crawled addresses       |
 | `streets.ts`          | Street of an address, used as the next keywords (`streets.test.ts`)           |
+
+## Load the whole catalog (no prices)
+
+`import-real.ts` loads only the curated seed draft (~150 places, with menu prices). To offer every
+catalog place instead, run `build-catalog.ts` and then, with `DATABASE_URL` pointing at the target
+database (staging first):
+
+```bash
+npx tsx scripts/places/import-catalog.ts --dry-run   # counts only
+npx tsx scripts/places/import-catalog.ts
+```
+
+Rows get the id prefix `sf-` and `metadata_source = SHOPEEFOOD_CATALOG`. Nothing is selected or
+ranked: the group picks the place. Price is left empty (a place without a price is never excluded,
+it just earns no budget point); dietary tags come only from the place name or its ShopeeFood
+category; allergen tags stay empty. The import only inserts, so it is safe to run again and never
+rewrites existing rows. A deck query at 15 km now reads about 40,000 rows (about 1 s locally).
